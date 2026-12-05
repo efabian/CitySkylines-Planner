@@ -46,12 +46,15 @@ export function App() {
   const setSeaLevel = useAppStore((s) => s.setSeaLevel);
   const setErosionStrength = useAppStore((s) => s.setErosionStrength);
   const setHoverTelemetry = useAppStore((s) => s.setHoverTelemetry);
+  const setRoadDraft = useAppStore((s) => s.setRoadDraft);
   const setHistory = useAppStore((s) => s.setHistory);
   const setWaterSourceCount = useAppStore((s) => s.setWaterSourceCount);
   const setTreeCount = useAppStore((s) => s.setTreeCount);
+  const setRoadCounts = useAppStore((s) => s.setRoadCounts);
   const setLocalSaveInfo = useAppStore((s) => s.setLocalSaveInfo);
   const setActiveTool = useAppStore((s) => s.setActiveTool);
   const setBrushRadius = useAppStore((s) => s.setBrushRadius);
+  const stepRoadElevation = useAppStore((s) => s.stepRoadElevation);
   const toggleDebugPanel = useAppStore((s) => s.toggleDebugPanel);
   const toggleMapPanel = useAppStore((s) => s.toggleMapPanel);
   const toggleHudHidden = useAppStore((s) => s.toggleHudHidden);
@@ -147,8 +150,10 @@ export function App() {
           setGenerationState(true, progress);
         });
         sceneRef.current?.applyGeneratedMap(mapData, {
+          preset: config.preset,
           biome: config.biome,
           seed: config.seed,
+          generateHighwayConnections: true,
         });
         setWaterSourceCount(mapData.waterSources.length);
         setMapStats(mapData.stats);
@@ -179,9 +184,11 @@ export function App() {
         });
         const state = useAppStore.getState();
         sceneRef.current?.applyGeneratedMap(mapData, {
+          preset: state.mapPreset,
           biome: state.biome,
           seed: state.worldSeed,
           preserveTrees: true,
+          preserveRoads: true,
         });
         setMapStats(mapData.stats);
         setGenerationState(false, null, null);
@@ -223,8 +230,10 @@ export function App() {
           (progress) => setGenerationState(true, progress),
         );
         sceneRef.current?.applyGeneratedMap(mapData, {
+          preset: state.mapPreset,
           biome: state.biome,
           seed: file.name,
+          generateHighwayConnections: false,
         });
         setWaterSourceCount(mapData.waterSources.length);
         setMapStats(mapData.stats);
@@ -293,9 +302,11 @@ export function App() {
         setErosionStrength(m.erosionStrength);
 
         manager.applyGeneratedMap(decoded.mapData, {
+          preset: m.preset,
           biome: m.biome,
           seed: m.seed,
           packedTrees: decoded.packedTrees,
+          roadGraphSnapshot: decoded.roadGraph,
         });
         manager.setBiome(m.biome);
 
@@ -438,15 +449,33 @@ export function App() {
     let manager: SceneManager | null = null;
     try {
       manager = new SceneManager(container, INITIAL_TOOL_SETTINGS, {
-        onTelemetry: (stats, camera, visibleChunks, treeCount, visibleTrees) =>
-          updateTelemetry(stats, camera, visibleChunks, treeCount, visibleTrees),
+        onTelemetry: (
+          stats,
+          camera,
+          visibleChunks,
+          treeCount,
+          visibleTrees,
+          roadNodeCount,
+          roadSegmentCount,
+        ) =>
+          updateTelemetry(
+            stats,
+            camera,
+            visibleChunks,
+            treeCount,
+            visibleTrees,
+            roadNodeCount,
+            roadSegmentCount,
+          ),
         onTimeOfDayChange: (hours) => setTimeOfDayHours(hours),
         onContextError: (msg) => setContextError(msg || null),
         onHoverChange: (hover) => setHoverTelemetry(hover),
+        onRoadDraftChange: (draft) => setRoadDraft(draft),
         onHistoryChange: (snap) => setHistory(snap),
         onTerrainStrokeCommitted: handleTerrainStrokeCommitted,
         onWaterSourcesChanged: handleWaterSourcesChanged,
         onTreeCountChanged: (count) => setTreeCount(count),
+        onRoadGraphChanged: (nodes, segs) => setRoadCounts(nodes, segs),
       });
       sceneRef.current = manager;
     } catch (err) {
@@ -463,6 +492,8 @@ export function App() {
     setContextError,
     setHistory,
     setHoverTelemetry,
+    setRoadCounts,
+    setRoadDraft,
     setTimeOfDayHours,
     setTreeCount,
     updateTelemetry,
@@ -590,8 +621,12 @@ export function App() {
       } else if (event.code === 'Tab') {
         event.preventDefault();
         toggleHudHidden();
-      } else if (event.code === 'Digit1' || event.code === 'Escape') {
+      } else if (event.code === 'Digit1') {
         setActiveTool('inspect');
+      } else if (event.code === 'Escape') {
+        if (!sceneRef.current?.cancelRoadChain()) {
+          setActiveTool('inspect');
+        }
       } else if (event.code === 'Digit2') {
         setActiveTool('terraform');
       } else if (event.code === 'Digit3') {
@@ -600,6 +635,16 @@ export function App() {
         setActiveTool('resource');
       } else if (event.code === 'Digit5') {
         setActiveTool('foliage');
+      } else if (event.code === 'Digit6') {
+        setActiveTool('roads');
+      } else if (event.code === 'Digit7') {
+        setActiveTool('bulldoze');
+      } else if (event.code === 'PageUp') {
+        event.preventDefault();
+        stepRoadElevation(3);
+      } else if (event.code === 'PageDown') {
+        event.preventDefault();
+        stepRoadElevation(-3);
       } else if (event.code === 'BracketLeft') {
         setBrushRadius(useAppStore.getState().toolSettings.brushRadius - 15);
       } else if (event.code === 'BracketRight') {
@@ -609,7 +654,14 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [setActiveTool, setBrushRadius, toggleDebugPanel, toggleHudHidden, toggleMapPanel]);
+  }, [
+    setActiveTool,
+    setBrushRadius,
+    stepRoadElevation,
+    toggleDebugPanel,
+    toggleHudHidden,
+    toggleMapPanel,
+  ]);
 
   const handleResetCamera = useCallback(() => {
     sceneRef.current?.resetCamera();

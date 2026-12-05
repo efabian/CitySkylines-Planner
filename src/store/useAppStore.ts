@@ -9,10 +9,13 @@ import type {
   WorkerStatus,
 } from '../core/types';
 import type { BiomeId, InfoViewMode, MapPresetId, MapStats } from '../map/types';
+import type { RoadTypeId } from '../network/roadTypes';
 import type {
   EditorToolId,
   HoverTelemetry,
   ResourceBrushId,
+  RoadDraftTelemetry,
+  RoadDrawMode,
   TerraformBrushId,
   ToolSettings,
 } from '../tools/types';
@@ -31,13 +34,16 @@ interface AppState {
   showTileGrid: boolean;
   showTrees: boolean;
 
-  // Phase 2 Editor Tools & Undo/Redo
+  // Phase 2 & 3 Editor Tools, Roads & Undo/Redo
   toolSettings: ToolSettings;
   hoverTelemetry: HoverTelemetry;
+  roadDraft: RoadDraftTelemetry;
   history: CommandStackSnapshot;
   waterSourceCount: number;
   treeCount: number;
   visibleTrees: number;
+  roadNodeCount: number;
+  roadSegmentCount: number;
   hasLocalSave: boolean;
   lastSavedAt: string | null;
 
@@ -83,10 +89,17 @@ interface AppState {
   setBrushStrength: (strength: number) => void;
   setWaterSourceRadius: (radius: number) => void;
   setWaterSourceHeadMeters: (head: number) => void;
+  setRoadTypeId: (typeId: RoadTypeId) => void;
+  setRoadDrawMode: (mode: RoadDrawMode) => void;
+  setRoadElevationOffset: (offset: number) => void;
+  stepRoadElevation: (delta: number) => void;
+  toggleRoadSnapping: () => void;
   setHoverTelemetry: (hover: HoverTelemetry) => void;
+  setRoadDraft: (draft: RoadDraftTelemetry) => void;
   setHistory: (snapshot: CommandStackSnapshot) => void;
   setWaterSourceCount: (count: number) => void;
   setTreeCount: (count: number) => void;
+  setRoadCounts: (nodes: number, segments: number) => void;
   setLocalSaveInfo: (hasSave: boolean, savedAt: string | null) => void;
 
   setGenerationState: (
@@ -110,6 +123,8 @@ interface AppState {
     visibleChunks: number,
     treeCount: number,
     visibleTrees: number,
+    roadNodeCount: number,
+    roadSegmentCount: number,
   ) => void;
   setWorkerStatus: (patch: Partial<WorkerStatus>) => void;
 }
@@ -125,6 +140,10 @@ export const INITIAL_TOOL_SETTINGS: ToolSettings = {
   brushStrength: 0.55,
   waterSourceRadius: 140,
   waterSourceHeadMeters: 16,
+  roadTypeId: 'avenue-4',
+  roadDrawMode: 'straight',
+  roadElevationOffset: 0,
+  roadSnapping: true,
 };
 
 export const useAppStore = create<AppState>()((set) => ({
@@ -147,6 +166,17 @@ export const useAppStore = create<AppState>()((set) => ({
     slopeDeg: 0,
     waterDepth: 0,
   },
+  roadDraft: {
+    active: false,
+    valid: true,
+    reason: null,
+    lengthMeters: 0,
+    cells: 0,
+    mode: 'ground',
+    elevationOffset: 0,
+    snapKind: 'none',
+    stepHint: '',
+  },
   history: {
     canUndo: false,
     canRedo: false,
@@ -158,6 +188,8 @@ export const useAppStore = create<AppState>()((set) => ({
   waterSourceCount: 0,
   treeCount: 0,
   visibleTrees: 0,
+  roadNodeCount: 0,
+  roadSegmentCount: 0,
   hasLocalSave: false,
   lastSavedAt: null,
 
@@ -269,10 +301,37 @@ export const useAppStore = create<AppState>()((set) => ({
         waterSourceHeadMeters: Math.max(4, Math.min(40, Math.round(waterSourceHeadMeters))),
       },
     })),
+  setRoadTypeId: (roadTypeId) =>
+    set((s) => ({ toolSettings: { ...s.toolSettings, roadTypeId } })),
+  setRoadDrawMode: (roadDrawMode) =>
+    set((s) => ({ toolSettings: { ...s.toolSettings, roadDrawMode } })),
+  setRoadElevationOffset: (offset) =>
+    set((s) => ({
+      toolSettings: {
+        ...s.toolSettings,
+        roadElevationOffset: Math.max(-12, Math.min(24, Math.round(offset / 3) * 3)),
+      },
+    })),
+  stepRoadElevation: (delta) =>
+    set((s) => ({
+      toolSettings: {
+        ...s.toolSettings,
+        roadElevationOffset: Math.max(
+          -12,
+          Math.min(24, Math.round((s.toolSettings.roadElevationOffset + delta) / 3) * 3),
+        ),
+      },
+    })),
+  toggleRoadSnapping: () =>
+    set((s) => ({
+      toolSettings: { ...s.toolSettings, roadSnapping: !s.toolSettings.roadSnapping },
+    })),
   setHoverTelemetry: (hoverTelemetry) => set({ hoverTelemetry }),
+  setRoadDraft: (roadDraft) => set({ roadDraft }),
   setHistory: (history) => set({ history }),
   setWaterSourceCount: (waterSourceCount) => set({ waterSourceCount }),
   setTreeCount: (treeCount) => set({ treeCount }),
+  setRoadCounts: (roadNodeCount, roadSegmentCount) => set({ roadNodeCount, roadSegmentCount }),
   setLocalSaveInfo: (hasLocalSave, lastSavedAt) => set({ hasLocalSave, lastSavedAt }),
 
   setGenerationState: (isGenerating, progress = null, notice) =>
@@ -291,8 +350,24 @@ export const useAppStore = create<AppState>()((set) => ({
   toggleMapPanel: () => set((state) => ({ showMapPanel: !state.showMapPanel })),
   toggleHudHidden: () => set((state) => ({ hudHidden: !state.hudHidden })),
   setContextError: (error) => set({ contextError: error }),
-  updateTelemetry: (renderStats, cameraTelemetry, visibleChunks, treeCount, visibleTrees) =>
-    set({ renderStats, cameraTelemetry, visibleChunks, treeCount, visibleTrees }),
+  updateTelemetry: (
+    renderStats,
+    cameraTelemetry,
+    visibleChunks,
+    treeCount,
+    visibleTrees,
+    roadNodeCount,
+    roadSegmentCount,
+  ) =>
+    set({
+      renderStats,
+      cameraTelemetry,
+      visibleChunks,
+      treeCount,
+      visibleTrees,
+      roadNodeCount,
+      roadSegmentCount,
+    }),
   setWorkerStatus: (patch) =>
     set((state) => ({
       workerStatus: { ...state.workerStatus, ...patch },

@@ -1,6 +1,12 @@
 import type { TreeSpeciesId } from '../buildings/foliageSystem';
+import { ROAD_TYPE_LIST } from '../network/roadTypes';
 import { useAppStore } from '../store/useAppStore';
-import type { EditorToolId, ResourceBrushId, TerraformBrushId } from '../tools/types';
+import type {
+  EditorToolId,
+  ResourceBrushId,
+  RoadDrawMode,
+  TerraformBrushId,
+} from '../tools/types';
 
 interface EditorToolbarProps {
   onUndo: () => void;
@@ -13,6 +19,8 @@ const TOOLS: ReadonlyArray<{ id: EditorToolId; label: string; keyHint: string }>
   { id: 'water-source', label: 'Water', keyHint: '3' },
   { id: 'resource', label: 'Resources', keyHint: '4' },
   { id: 'foliage', label: 'Trees', keyHint: '5' },
+  { id: 'roads', label: 'Roads', keyHint: '6' },
+  { id: 'bulldoze', label: 'Bulldoze', keyHint: '7' },
 ];
 
 const TERRAFORM_BRUSHES: ReadonlyArray<{ id: TerraformBrushId; label: string }> = [
@@ -37,10 +45,18 @@ const SPECIES_OPTIONS: ReadonlyArray<{ id: TreeSpeciesId | 'auto'; label: string
   { id: 2, label: 'Palm' },
 ];
 
+const ROAD_DRAW_MODES: ReadonlyArray<{ id: RoadDrawMode; label: string }> = [
+  { id: 'straight', label: 'Straight' },
+  { id: 'curve', label: 'Curve' },
+  { id: 'freeform', label: 'Freeform' },
+  { id: 'upgrade', label: 'Upgrade' },
+];
+
 export function EditorToolbar({ onUndo, onRedo }: EditorToolbarProps) {
   const settings = useAppStore((s) => s.toolSettings);
   const history = useAppStore((s) => s.history);
   const hover = useAppStore((s) => s.hoverTelemetry);
+  const roadDraft = useAppStore((s) => s.roadDraft);
   const waterSourceCount = useAppStore((s) => s.waterSourceCount);
 
   const setActiveTool = useAppStore((s) => s.setActiveTool);
@@ -53,36 +69,67 @@ export function EditorToolbar({ onUndo, onRedo }: EditorToolbarProps) {
   const setBrushStrength = useAppStore((s) => s.setBrushStrength);
   const setWaterSourceRadius = useAppStore((s) => s.setWaterSourceRadius);
   const setWaterSourceHeadMeters = useAppStore((s) => s.setWaterSourceHeadMeters);
+  const setRoadTypeId = useAppStore((s) => s.setRoadTypeId);
+  const setRoadDrawMode = useAppStore((s) => s.setRoadDrawMode);
+  const stepRoadElevation = useAppStore((s) => s.stepRoadElevation);
+  const setRoadElevationOffset = useAppStore((s) => s.setRoadElevationOffset);
+  const toggleRoadSnapping = useAppStore((s) => s.toggleRoadSnapping);
 
   const tool = settings.activeTool;
 
   return (
     <div className="editor-toolbar-wrap">
-      {hover.active && (
-        <div className="glass-panel hover-readout">
-          <span>
-            XZ{' '}
-            <strong className="mono-text">
-              {Math.round(hover.x)}m, {Math.round(hover.z)}m
-            </strong>
-          </span>
-          <span>·</span>
-          <span>
-            Elev <strong className="mono-text">{hover.elevation.toFixed(1)}m</strong>
-          </span>
-          <span>·</span>
-          <span>
-            Slope <strong className="mono-text">{hover.slopeDeg.toFixed(0)}°</strong>
-          </span>
-          {hover.waterDepth > 0.05 && (
+      {roadDraft.active ? (
+        <div
+          className={`glass-panel hover-readout ${!roadDraft.valid ? 'readout-error' : ''}`}
+        >
+          {roadDraft.lengthMeters > 0 && (
             <>
-              <span>·</span>
               <span>
-                Water <strong className="mono-text">{hover.waterDepth.toFixed(1)}m</strong>
+                <strong className="mono-text">
+                  {roadDraft.lengthMeters}m ({roadDraft.cells}u)
+                </strong>
               </span>
+              <span>·</span>
             </>
           )}
+          <span className="mode-badge">{roadDraft.mode.toUpperCase()}</span>
+          {roadDraft.snapKind !== 'none' && (
+            <>
+              <span>·</span>
+              <span>Snap: {roadDraft.snapKind}</span>
+            </>
+          )}
+          <span>·</span>
+          <span>{roadDraft.stepHint}</span>
         </div>
+      ) : (
+        hover.active && (
+          <div className="glass-panel hover-readout">
+            <span>
+              XZ{' '}
+              <strong className="mono-text">
+                {Math.round(hover.x)}m, {Math.round(hover.z)}m
+              </strong>
+            </span>
+            <span>·</span>
+            <span>
+              Elev <strong className="mono-text">{hover.elevation.toFixed(1)}m</strong>
+            </span>
+            <span>·</span>
+            <span>
+              Slope <strong className="mono-text">{hover.slopeDeg.toFixed(0)}°</strong>
+            </span>
+            {hover.waterDepth > 0.05 && (
+              <>
+                <span>·</span>
+                <span>
+                  Water <strong className="mono-text">{hover.waterDepth.toFixed(1)}m</strong>
+                </span>
+              </>
+            )}
+          </div>
+        )
       )}
 
       {tool !== 'inspect' && (
@@ -246,6 +293,80 @@ export function EditorToolbar({ onUndo, onRedo }: EditorToolbarProps) {
               </div>
             </>
           )}
+
+          {tool === 'roads' && (
+            <div className="road-subbar-stack">
+              <div className="subbar-group">
+                {ROAD_TYPE_LIST.map((rt) => (
+                  <button
+                    key={rt.id}
+                    type="button"
+                    title={`${rt.label} (${rt.totalWidth}m wide · max ${Math.round(rt.maxGradeRatio * 100)}% grade)`}
+                    className={`choice-pill compact ${settings.roadTypeId === rt.id ? 'active' : ''}`}
+                    onClick={() => setRoadTypeId(rt.id)}
+                  >
+                    {rt.shortLabel}
+                  </button>
+                ))}
+              </div>
+              <div className="subbar-group">
+                {ROAD_DRAW_MODES.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    className={`choice-pill compact ${settings.roadDrawMode === m.id ? 'active' : ''}`}
+                    onClick={() => setRoadDrawMode(m.id)}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+
+                <div className="dock-divider" style={{ height: 18 }} />
+
+                <button
+                  type="button"
+                  className="choice-pill compact"
+                  onClick={() => stepRoadElevation(-3)}
+                  title="Lower elevation (PageDown)"
+                >
+                  −3m
+                </button>
+                <button
+                  type="button"
+                  className={`choice-pill compact ${settings.roadElevationOffset !== 0 ? 'active' : ''}`}
+                  onClick={() => setRoadElevationOffset(0)}
+                  title="Click to reset elevation to ground (0m)"
+                >
+                  Elev{' '}
+                  {settings.roadElevationOffset > 0
+                    ? `+${settings.roadElevationOffset}m`
+                    : `${settings.roadElevationOffset}m`}
+                </button>
+                <button
+                  type="button"
+                  className="choice-pill compact"
+                  onClick={() => stepRoadElevation(3)}
+                  title="Raise elevation for bridges/overpasses (PageUp)"
+                >
+                  +3m
+                </button>
+
+                <button
+                  type="button"
+                  className={`choice-pill compact ${settings.roadSnapping ? 'active' : ''}`}
+                  onClick={toggleRoadSnapping}
+                >
+                  Snap: {settings.roadSnapping ? 'ON' : 'OFF'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {tool === 'bulldoze' && (
+            <span className="subbar-hint">
+              Click any highlighted road segment to demolish (⌘Z restores)
+            </span>
+          )}
         </div>
       )}
 
@@ -254,7 +375,7 @@ export function EditorToolbar({ onUndo, onRedo }: EditorToolbarProps) {
           <button
             key={t.id}
             type="button"
-            className={`dock-btn ${tool === t.id ? 'active' : ''}`}
+            className={`dock-btn ${tool === t.id ? (t.id === 'bulldoze' ? 'active-danger-btn' : 'active') : ''}`}
             onClick={() => setActiveTool(t.id)}
           >
             {t.label} <span className="kbd-badge">{t.keyHint}</span>

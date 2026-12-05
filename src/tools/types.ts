@@ -1,8 +1,19 @@
 import type { TreeSpeciesId } from '../buildings/foliageSystem';
+import type { RoadElevationMode, RoadTypeId } from '../network/roadTypes';
+import type { SnapKind } from '../network/snapping';
 
-export type EditorToolId = 'inspect' | 'terraform' | 'water-source' | 'resource' | 'foliage';
+export type EditorToolId =
+  | 'inspect'
+  | 'terraform'
+  | 'water-source'
+  | 'resource'
+  | 'foliage'
+  | 'roads'
+  | 'bulldoze';
+
 export type TerraformBrushId = 'raise' | 'lower' | 'level' | 'smooth' | 'slope';
 export type ResourceBrushId = 'fertile' | 'forest' | 'ore' | 'oil';
+export type RoadDrawMode = 'straight' | 'curve' | 'freeform' | 'upgrade';
 
 export interface ToolSettings {
   activeTool: EditorToolId;
@@ -15,6 +26,10 @@ export interface ToolSettings {
   brushStrength: number; // [0.1..1.0]
   waterSourceRadius: number; // meters [60..280]
   waterSourceHeadMeters: number; // target elevation above ground [+4..+35]
+  roadTypeId: RoadTypeId;
+  roadDrawMode: RoadDrawMode;
+  roadElevationOffset: number; // meters [-12..+24] in 3m increments
+  roadSnapping: boolean;
 }
 
 export interface HoverTelemetry {
@@ -24,4 +39,16 @@ export interface HoverTelemetry {
   elevation: number;
   slopeDeg: number;
   waterDepth: number;
+}
+
+export interface RoadDraftTelemetry {
+  active: boolean;
+  valid: boolean;
+  reason: string | null;
+  lengthMeters: number;
+  cells: number;
+  mode: RoadElevationMode;
+  elevationOffset: number;
+  snapKind: SnapKind;
+  stepHint: string;
 }

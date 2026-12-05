@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_ELEVATION_METERS, MIN_ELEVATION_METERS } from '../src/core/constants';
 import { deserializeCsMap, serializeCsMap } from '../src/io/mapSerializer';
+import { makeStraightBezier } from '../src/network/bezier';
+import { RoadGraph } from '../src/network/roadGraph';
 
 describe('.csmap gzipped bundle serialization', () => {
   it('round-trips manifest, 16-bit heights, resources, water state, and packed trees', async () => {
@@ -23,10 +25,15 @@ describe('.csmap gzipped bundle serialization', () => {
     waterData[3] = -0.85;
 
     const packedTrees = new Float32Array([120.5, -340.25, 1.15, 2.3, 1, -45.0, 88.0, 0.9, 0.5, 2]);
+    const roadGraph = new RoadGraph();
+    const r0 = roadGraph.addNode(-100, 12, 0);
+    const r1 = roadGraph.addNode(100, 24, 0, 12, 'bridge');
+    const rb = makeStraightBezier({ x: -100, z: 0 }, { x: 100, z: 0 });
+    roadGraph.addSegment(r0.id, r1.id, rb.c1, rb.c2, 'highway-3', 'bridge');
 
     const bytes = await serializeCsMap({
       manifest: {
-        version: 1,
+        version: 2,
         name: 'Emerald Harbor',
         seed: 'emerald-01',
         preset: 'coastal-bay',
@@ -45,6 +52,7 @@ describe('.csmap gzipped bundle serialization', () => {
       resources,
       waterData,
       packedTrees,
+      roadGraph: roadGraph.serialize(),
     });
 
     const decoded = await deserializeCsMap(bytes);
@@ -70,5 +78,10 @@ describe('.csmap gzipped bundle serialization', () => {
     expect(decoded.packedTrees.length).toBe(10);
     expect(decoded.packedTrees[0]).toBeCloseTo(120.5, 3);
     expect(decoded.packedTrees[9]).toBe(2);
+    expect(decoded.roadGraph).not.toBeNull();
+    expect(decoded.roadGraph!.nodes).toHaveLength(2);
+    expect(decoded.roadGraph!.segments).toHaveLength(1);
+    expect(decoded.roadGraph!.segments[0]!.roadTypeId).toBe('highway-3');
+    expect(decoded.roadGraph!.segments[0]!.mode).toBe('bridge');
   });
 });

@@ -8,8 +8,10 @@ import type {
   WaterSourceSpec,
 } from '../map/types';
 
+import type { SerializedRoadGraph } from '../network/roadGraph';
+
 const MAGIC = 0x504d5343; // 'CSMP' in little-endian
-const FORMAT_VERSION = 1;
+const FORMAT_VERSION = 2;
 
 export interface CsMapManifest {
   version: number;
@@ -34,12 +36,14 @@ export interface CsMapPayload {
   resources: Uint8Array;
   waterData: Float32Array;
   packedTrees: Float32Array;
+  roadGraph?: SerializedRoadGraph;
 }
 
 export interface DecodedCsMap {
   manifest: CsMapManifest;
   mapData: GeneratedMapData;
   packedTrees: Float32Array;
+  roadGraph: SerializedRoadGraph | null;
 }
 
 async function gzipCompress(raw: Uint8Array): Promise<Uint8Array> {
@@ -69,7 +73,7 @@ async function gzipDecompress(compressed: Uint8Array): Promise<Uint8Array> {
  * natural resources, dynamic hydrology snapshot, and tree instances) into a gzipped .csmap bundle.
  */
 export async function serializeCsMap(payload: CsMapPayload): Promise<Uint8Array> {
-  const { manifest, heights, resources, waterData, packedTrees } = payload;
+  const { manifest, heights, resources, waterData, packedTrees, roadGraph } = payload;
   const minElev = manifest.minElevation ?? MIN_ELEVATION_METERS;
   const maxElev = manifest.maxElevation ?? MAX_ELEVATION_METERS;
   const invSpan = 1 / Math.max(1e-5, maxElev - minElev);
@@ -97,16 +101,20 @@ export async function serializeCsMap(payload: CsMapPayload): Promise<Uint8Array>
     packedTrees.byteOffset,
     packedTrees.byteLength,
   );
+  const roadBytes = new TextEncoder().encode(
+    JSON.stringify(roadGraph ?? { nextNodeId: 1, nextSegmentId: 1, nodes: [], segments: [] }),
+  );
 
-  // Header (8B) + 5 length-prefixed sections (5 * 4B) + section payloads
+  // Header (8B) + 6 length-prefixed sections (6 * 4B) + section payloads
   const totalBytes =
     8 +
-    20 +
+    24 +
     manifestBytes.byteLength +
     heightsBytes.byteLength +
     resources.byteLength +
     waterBytes.byteLength +
-    treeBytes.byteLength;
+    treeBytes.byteLength +
+    roadBytes.byteLength;
 
   const out = new Uint8Array(totalBytes);
   const view = new DataView(out.buffer);
@@ -129,6 +137,7 @@ export async function serializeCsMap(payload: CsMapPayload): Promise<Uint8Array>
   writeSection(resources);
   writeSection(waterBytes);
   writeSection(treeBytes);
+  writeSection(roadBytes);
 
   return gzipCompress(out);
 }
@@ -154,7 +163,7 @@ export async function deserializeCsMap(compressedBytes: Uint8Array): Promise<Dec
 
   const version = view.getUint32(off, true);
   off += 4;
-  if (version !== FORMAT_VERSION) {
+  if (version !== 1 && version !== FORMAT_VERSION) {
     throw new Error(`Unsupported .csmap schema version (${version}).`);
   }
 
@@ -177,8 +186,12 @@ export async function deserializeCsMap(compressedBytes: Uint8Array): Promise<Dec
   const resourcesBytes = readSection();
   const waterBytes = readSection();
   const treeBytes = readSection();
+  const roadBytes = version >= 2 && off < raw.byteLength ? readSection() : null;
 
   const manifest = JSON.parse(new TextDecoder().decode(manifestBytes)) as CsMapManifest;
+  const roadGraph = roadBytes
+    ? (JSON.parse(new TextDecoder().decode(roadBytes)) as SerializedRoadGraph)
+    : null;
 
   const heightsU16 = new Uint16Array(
     heightsBytes.buffer,
@@ -228,5 +241,6 @@ export async function deserializeCsMap(compressedBytes: Uint8Array): Promise<Dec
       stats,
     },
     packedTrees,
+    roadGraph,
   };
 }

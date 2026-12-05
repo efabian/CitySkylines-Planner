@@ -8,6 +8,8 @@ export function DebugPanel() {
   const visibleChunks = useAppStore((s) => s.visibleChunks);
   const treeCount = useAppStore((s) => s.treeCount);
   const visibleTrees = useAppStore((s) => s.visibleTrees);
+  const roadNodeCount = useAppStore((s) => s.roadNodeCount);
+  const roadSegmentCount = useAppStore((s) => s.roadSegmentCount);
   const worker = useAppStore((s) => s.workerStatus);
   const mapStats = useAppStore((s) => s.mapStats);
 
@@ -49,6 +51,12 @@ export function DebugPanel() {
           <span className="debug-label">Trees (Vis/Tot)</span>
           <span className="debug-value">
             {visibleTrees.toLocaleString()} / {treeCount.toLocaleString()}
+          </span>
+        </div>
+        <div className="debug-row">
+          <span className="debug-label">Roads (Seg/Nod)</span>
+          <span className="debug-value">
+            {roadSegmentCount} / {roadNodeCount}
           </span>
         </div>
         <div className="debug-row">

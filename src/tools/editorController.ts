@@ -239,7 +239,7 @@ export class EditorController {
 
   private refreshReticleVisual(): void {
     const tool = this.settings.activeTool;
-    if (!this.currentHit || tool === 'inspect') {
+    if (!this.currentHit || tool === 'inspect' || tool === 'roads' || tool === 'bulldoze') {
       this.reticleRing.visible = false;
       this.slopeLine.visible = false;
       return;
@@ -584,13 +584,12 @@ export class EditorController {
   private readonly onPointerDown = (event: PointerEvent): void => {
     // Only intercept primary left click without Shift (Shift+Left pans CameraRig)
     if (event.button !== 0 || event.shiftKey) return;
-    if (this.settings.activeTool === 'inspect') return;
+    const tool = this.settings.activeTool;
+    if (tool === 'inspect' || tool === 'roads' || tool === 'bulldoze') return;
 
     this.altHeld = event.altKey;
     const hit = this.updateRayHit(event.clientX, event.clientY);
     if (!hit) return;
-
-    const tool = this.settings.activeTool;
 
     if (tool === 'water-source') {
       this.handleWaterSourceClick(hit, event.altKey);

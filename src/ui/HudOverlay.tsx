@@ -90,7 +90,7 @@ export function HudOverlay({
           <div className="glass-panel brand-card">
             <div className="brand-title-row">
               <span className="brand-title">CITY PLANNER</span>
-              <span className="phase-pill">PHASE 2 · MAP EDITOR</span>
+              <span className="phase-pill">PHASE 3 · ROAD NETWORK</span>
             </div>
             <div className="brand-meta">
               <span>
@@ -253,9 +253,9 @@ export function HudOverlay({
         </div>
 
         <div className="controls-hint">
-          <span>1–5: Tools</span>
+          <span>1–7: Tools</span>
           <span>·</span>
-          <span>[ / ]: Brush Size</span>
+          <span>PgUp/PgDn: Road Elev</span>
           <span>·</span>
           <span>WASD / MMB: Pan</span>
           <span>·</span>

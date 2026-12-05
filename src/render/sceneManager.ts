@@ -16,11 +16,17 @@ import type {
   MapPresetId,
   WaterSourceSpec,
 } from '../map/types';
+import { generateOutsideConnections } from '../network/outsideConnections';
+import { RoadGraph, type SerializedRoadGraph } from '../network/roadGraph';
+import { ROAD_TYPES } from '../network/roadTypes';
+import { clearTreesAlongRoad } from '../network/terrainGrading';
 import { EditorController } from '../tools/editorController';
-import type { HoverTelemetry, ToolSettings } from '../tools/types';
+import { RoadToolController } from '../tools/roadToolController';
+import type { HoverTelemetry, RoadDraftTelemetry, ToolSettings } from '../tools/types';
 import { Atmosphere } from './atmosphere';
 import { CameraRig } from './cameraRig';
 import { CSMController } from './csmController';
+import { RoadRenderer } from './roadRenderer';
 import { TerrainRenderer } from './terrainRenderer';
 import { WaterRenderer } from './waterRenderer';
 
@@ -31,19 +37,23 @@ export interface SceneManagerCallbacks {
     visibleChunks: number,
     treeCount: number,
     visibleTrees: number,
+    roadNodeCount: number,
+    roadSegmentCount: number,
   ) => void;
   onTimeOfDayChange?: (hours: number) => void;
   onContextError?: (message: string) => void;
   onHoverChange?: (hover: HoverTelemetry) => void;
+  onRoadDraftChange?: (draft: RoadDraftTelemetry) => void;
   onHistoryChange?: (snapshot: CommandStackSnapshot) => void;
   onTerrainStrokeCommitted?: (rect: GridRect, patch: Float32Array) => void;
   onWaterSourcesChanged?: (sources: WaterSourceSpec[]) => void;
   onTreeCountChanged?: (count: number) => void;
+  onRoadGraphChanged?: (nodeCount: number, segmentCount: number) => void;
 }
 
 /**
  * Owns the Three.js WebGL2 renderer, CSM shadows, CDLOD terrain, dynamic water,
- * procedural multi-LOD foliage, interactive editor controller, and Undo/Redo stack.
+ * procedural multi-LOD foliage, spline road network, editor tools, and Undo/Redo stack.
  */
 export class SceneManager {
   public readonly renderer: THREE.WebGLRenderer;
@@ -55,8 +65,11 @@ export class SceneManager {
   public readonly terrain: TerrainRenderer;
   public readonly water: WaterRenderer;
   public readonly foliage: FoliageSystem;
+  public readonly roadGraph: RoadGraph;
+  public readonly roadRenderer: RoadRenderer;
   public readonly commandStack: CommandStack;
   public readonly editor: EditorController;
+  public readonly roadTool: RoadToolController;
 
   private readonly container: HTMLElement;
   private readonly callbacks: SceneManagerCallbacks;
@@ -138,7 +151,10 @@ export class SceneManager {
     this.terrain = new TerrainRenderer(this.scene, this.csm);
     this.water = new WaterRenderer(this.scene);
     this.foliage = new FoliageSystem(this.scene, this.csm);
-    this.commandStack = new CommandStack(40);
+    this.roadGraph = new RoadGraph();
+    this.roadRenderer = new RoadRenderer(this.scene, this.renderer, this.csm);
+
+    this.commandStack = new CommandStack(50);
     this.unsubHistory = this.commandStack.subscribe((snap) => {
       callbacks.onHistoryChange?.(snap);
     });
@@ -153,12 +169,38 @@ export class SceneManager {
       initialTools,
       {
         onHoverChange: callbacks.onHoverChange,
-        onTerrainStrokeCommitted: callbacks.onTerrainStrokeCommitted,
+        onTerrainStrokeCommitted: (rect, patch) => {
+          // Rebuild roads to conform smoothly whenever terrain under ground roads is sculpted
+          this.roadRenderer.rebuildFromGraph(
+            this.roadGraph,
+            this.terrain.getHeightfield(),
+            this.currentSeaLevel,
+          );
+          callbacks.onTerrainStrokeCommitted?.(rect, patch);
+        },
         onWaterSourcesChanged: callbacks.onWaterSourcesChanged,
         onTreeCountChanged: callbacks.onTreeCountChanged,
       },
     );
     this.editor.attach(this.renderer.domElement);
+
+    this.roadTool = new RoadToolController(
+      this.renderer,
+      this.camera,
+      this.terrain,
+      this.foliage,
+      this.roadGraph,
+      this.roadRenderer,
+      this.commandStack,
+      initialTools,
+      {
+        onRoadDraftChange: callbacks.onRoadDraftChange,
+        onRoadGraphChanged: callbacks.onRoadGraphChanged,
+        onTerrainGraded: callbacks.onTerrainStrokeCommitted,
+        onTreeCountChanged: callbacks.onTreeCountChanged,
+      },
+    );
+    this.roadTool.attach(this.renderer.domElement);
 
     this.syncAtmosphere(this.timeOfDayHours);
 
@@ -174,10 +216,14 @@ export class SceneManager {
   public applyGeneratedMap(
     data: GeneratedMapData,
     options: {
+      preset: MapPresetId;
       biome: BiomeId;
       seed: string;
       packedTrees?: Float32Array;
       preserveTrees?: boolean;
+      roadGraphSnapshot?: SerializedRoadGraph | null;
+      preserveRoads?: boolean;
+      generateHighwayConnections?: boolean;
     },
   ): void {
     this.currentSeaLevel = data.seaLevel;
@@ -185,6 +231,8 @@ export class SceneManager {
     this.water.applyGeneratedMap(data);
     this.editor.setSeaLevel(data.seaLevel);
     this.editor.setWaterSources(data.waterSources);
+    this.roadTool.setSeaLevel(data.seaLevel);
+    this.roadTool.cancelDraft();
 
     const hf = this.terrain.getHeightfield();
     this.cameraRig.setHeightSampler((x, z) => Math.max(hf.sampleHeight(x, z), data.seaLevel));
@@ -207,7 +255,38 @@ export class SceneManager {
       this.commandStack.clear();
     }
 
+    // Build, restore, or preserve the RoadGraph
+    if (options.roadGraphSnapshot) {
+      this.roadGraph.deserialize(options.roadGraphSnapshot);
+    } else if (!options.preserveRoads) {
+      if (options.generateHighwayConnections !== false) {
+        generateOutsideConnections(
+          this.roadGraph,
+          hf,
+          data.waterData,
+          data.waterResolution,
+          data.seaLevel,
+          options.preset,
+        );
+        // Clear trees overlapping the freshly generated regional highway corridor
+        for (const seg of this.roadGraph.getAllSegments()) {
+          clearTreesAlongRoad(
+            this.foliage,
+            this.roadGraph.getSegmentBezier(seg),
+            ROAD_TYPES[seg.roadTypeId].totalWidth,
+          );
+        }
+      } else {
+        this.roadGraph.clear();
+      }
+    }
+
+    this.roadRenderer.rebuildFromGraph(this.roadGraph, hf, data.seaLevel);
     this.callbacks.onTreeCountChanged?.(this.foliage.getTreeCount());
+    this.callbacks.onRoadGraphChanged?.(
+      this.roadGraph.getNodeCount(),
+      this.roadGraph.getSegmentCount(),
+    );
   }
 
   public applyWaterData(waterData: Float32Array, waterResolution: number, seaLevel: number): void {
@@ -215,6 +294,7 @@ export class SceneManager {
     this.terrain.applyWaterData(waterData, waterResolution, seaLevel);
     this.water.applyWaterData(waterData, waterResolution, seaLevel);
     this.editor.setSeaLevel(seaLevel);
+    this.roadTool.setSeaLevel(seaLevel);
   }
 
   public getHeightfieldSnapshot(): { heights: Float32Array; resolution: number } {
@@ -236,7 +316,7 @@ export class SceneManager {
 
     return {
       manifest: {
-        version: 1,
+        version: 2,
         name: meta.name,
         seed: meta.seed,
         preset: meta.preset,
@@ -255,11 +335,21 @@ export class SceneManager {
       resources: res.data,
       waterData: water.data,
       packedTrees,
+      roadGraph: this.roadGraph.serialize(),
     };
   }
 
   public setToolSettings(settings: ToolSettings): void {
     this.editor.setSettings(settings);
+    this.roadTool.setSettings(settings);
+  }
+
+  public cancelRoadChain(): boolean {
+    if (this.roadTool.hasActiveChain()) {
+      this.roadTool.cancelDraft();
+      return true;
+    }
+    return false;
   }
 
   public setFoliageVisible(visible: boolean): void {
@@ -267,10 +357,12 @@ export class SceneManager {
   }
 
   public undo(): void {
+    this.roadTool.cancelDraft();
     this.commandStack.undo();
   }
 
   public redo(): void {
+    this.roadTool.cancelDraft();
     this.commandStack.redo();
   }
 
@@ -311,6 +403,7 @@ export class SceneManager {
     const state = this.atmosphere.setTimeOfDay(this.timeOfDayHours);
     this.csm.syncAtmosphere(state);
     this.water.syncAtmosphere(state, this.atmosphere.fog.density);
+    this.roadRenderer.setNightFactor(state.nightFactor);
   }
 
   private handleResize(): void {
@@ -367,6 +460,8 @@ export class SceneManager {
           this.terrain.getVisibleChunkCount(),
           this.foliage.getTreeCount(),
           this.foliage.getVisibleTreeCount(),
+          this.roadGraph.getNodeCount(),
+          this.roadGraph.getSegmentCount(),
         );
         if (this.isTimePlaying) {
           this.callbacks.onTimeOfDayChange?.(this.timeOfDayHours);
@@ -404,8 +499,10 @@ export class SceneManager {
 
     this.unsubHistory();
     this.resizeObserver.disconnect();
+    this.roadTool.dispose();
     this.editor.dispose(this.scene);
     this.cameraRig.detach();
+    this.roadRenderer.dispose(this.scene);
     this.foliage.dispose(this.scene);
     this.water.dispose(this.scene);
     this.terrain.dispose(this.scene);
