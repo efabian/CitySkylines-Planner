@@ -1,0 +1,420 @@
+import * as THREE from 'three';
+import { FoliageSystem } from '../buildings/foliageSystem';
+import { CommandStack, type CommandStackSnapshot } from '../core/commandStack';
+import {
+  CAMERA_CONFIG,
+  MAX_ELEVATION_METERS,
+  MIN_ELEVATION_METERS,
+} from '../core/constants';
+import type { CameraTelemetry, RenderStats } from '../core/types';
+import type { CsMapPayload } from '../io/mapSerializer';
+import type { GridRect } from '../map/heightfield';
+import type {
+  BiomeId,
+  GeneratedMapData,
+  InfoViewMode,
+  MapPresetId,
+  WaterSourceSpec,
+} from '../map/types';
+import { EditorController } from '../tools/editorController';
+import type { HoverTelemetry, ToolSettings } from '../tools/types';
+import { Atmosphere } from './atmosphere';
+import { CameraRig } from './cameraRig';
+import { CSMController } from './csmController';
+import { TerrainRenderer } from './terrainRenderer';
+import { WaterRenderer } from './waterRenderer';
+
+export interface SceneManagerCallbacks {
+  onTelemetry?: (
+    stats: RenderStats,
+    camera: CameraTelemetry,
+    visibleChunks: number,
+    treeCount: number,
+    visibleTrees: number,
+  ) => void;
+  onTimeOfDayChange?: (hours: number) => void;
+  onContextError?: (message: string) => void;
+  onHoverChange?: (hover: HoverTelemetry) => void;
+  onHistoryChange?: (snapshot: CommandStackSnapshot) => void;
+  onTerrainStrokeCommitted?: (rect: GridRect, patch: Float32Array) => void;
+  onWaterSourcesChanged?: (sources: WaterSourceSpec[]) => void;
+  onTreeCountChanged?: (count: number) => void;
+}
+
+/**
+ * Owns the Three.js WebGL2 renderer, CSM shadows, CDLOD terrain, dynamic water,
+ * procedural multi-LOD foliage, interactive editor controller, and Undo/Redo stack.
+ */
+export class SceneManager {
+  public readonly renderer: THREE.WebGLRenderer;
+  public readonly scene: THREE.Scene;
+  public readonly camera: THREE.PerspectiveCamera;
+  public readonly cameraRig: CameraRig;
+  public readonly atmosphere: Atmosphere;
+  public readonly csm: CSMController;
+  public readonly terrain: TerrainRenderer;
+  public readonly water: WaterRenderer;
+  public readonly foliage: FoliageSystem;
+  public readonly commandStack: CommandStack;
+  public readonly editor: EditorController;
+
+  private readonly container: HTMLElement;
+  private readonly callbacks: SceneManagerCallbacks;
+  private readonly resizeObserver: ResizeObserver;
+  private readonly rendererLabel: string;
+  private readonly unsubHistory: () => void;
+
+  private rafId: number | null = null;
+  private lastFrameMs = 0;
+  private elapsedSec = 0;
+  private telemetryAccumMs = 0;
+  private frameCounter = 0;
+  private smoothedFrameMs = 16.67;
+
+  private timeOfDayHours = 16.4;
+  private isTimePlaying = false;
+  private timeSpeed = 1;
+  private currentSeaLevel = 0;
+  private disposed = false;
+
+  constructor(
+    container: HTMLElement,
+    initialTools: ToolSettings,
+    callbacks: SceneManagerCallbacks = {},
+  ) {
+    this.container = container;
+    this.callbacks = callbacks;
+
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl2', {
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    if (!gl) {
+      const msg =
+        'WebGL2 is required to run City Planner, but this browser context does not support it.';
+      callbacks.onContextError?.(msg);
+      throw new Error(msg);
+    }
+
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      context: gl,
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.04;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+    const gpuName = debugInfo
+      ? String(gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL))
+      : String(gl.getParameter(gl.RENDERER));
+    this.rendererLabel = `WebGL2 · ${gpuName}`;
+
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+
+    const width = Math.max(container.clientWidth, 1);
+    const height = Math.max(container.clientHeight, 1);
+    this.camera = new THREE.PerspectiveCamera(
+      CAMERA_CONFIG.fovDeg,
+      width / height,
+      CAMERA_CONFIG.nearMin,
+      CAMERA_CONFIG.far,
+    );
+    this.renderer.setSize(width, height, false);
+
+    this.cameraRig = new CameraRig(this.camera);
+    this.cameraRig.attach(this.renderer.domElement);
+
+    this.atmosphere = new Atmosphere(this.scene);
+    this.csm = new CSMController(this.scene, this.camera);
+    this.terrain = new TerrainRenderer(this.scene, this.csm);
+    this.water = new WaterRenderer(this.scene);
+    this.foliage = new FoliageSystem(this.scene, this.csm);
+    this.commandStack = new CommandStack(40);
+    this.unsubHistory = this.commandStack.subscribe((snap) => {
+      callbacks.onHistoryChange?.(snap);
+    });
+
+    this.editor = new EditorController(
+      this.scene,
+      this.renderer,
+      this.camera,
+      this.terrain,
+      this.foliage,
+      this.commandStack,
+      initialTools,
+      {
+        onHoverChange: callbacks.onHoverChange,
+        onTerrainStrokeCommitted: callbacks.onTerrainStrokeCommitted,
+        onWaterSourcesChanged: callbacks.onWaterSourcesChanged,
+        onTreeCountChanged: callbacks.onTreeCountChanged,
+      },
+    );
+    this.editor.attach(this.renderer.domElement);
+
+    this.syncAtmosphere(this.timeOfDayHours);
+
+    this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestored);
+
+    this.resizeObserver = new ResizeObserver(() => this.handleResize());
+    this.resizeObserver.observe(container);
+
+    this.startLoop();
+  }
+
+  public applyGeneratedMap(
+    data: GeneratedMapData,
+    options: {
+      biome: BiomeId;
+      seed: string;
+      packedTrees?: Float32Array;
+      preserveTrees?: boolean;
+    },
+  ): void {
+    this.currentSeaLevel = data.seaLevel;
+    this.terrain.applyGeneratedMap(data);
+    this.water.applyGeneratedMap(data);
+    this.editor.setSeaLevel(data.seaLevel);
+    this.editor.setWaterSources(data.waterSources);
+
+    const hf = this.terrain.getHeightfield();
+    this.cameraRig.setHeightSampler((x, z) => Math.max(hf.sampleHeight(x, z), data.seaLevel));
+
+    if (options.packedTrees) {
+      this.foliage.setBiome(options.biome);
+      this.foliage.importPackedTrees(options.packedTrees, hf, data.seaLevel);
+      this.commandStack.clear();
+    } else if (options.preserveTrees) {
+      this.foliage.syncAllElevations(hf, data.seaLevel);
+    } else {
+      this.foliage.scatterForMap(
+        hf,
+        data.resources,
+        data.resourceResolution,
+        data.seaLevel,
+        options.biome,
+        options.seed,
+      );
+      this.commandStack.clear();
+    }
+
+    this.callbacks.onTreeCountChanged?.(this.foliage.getTreeCount());
+  }
+
+  public applyWaterData(waterData: Float32Array, waterResolution: number, seaLevel: number): void {
+    this.currentSeaLevel = seaLevel;
+    this.terrain.applyWaterData(waterData, waterResolution, seaLevel);
+    this.water.applyWaterData(waterData, waterResolution, seaLevel);
+    this.editor.setSeaLevel(seaLevel);
+  }
+
+  public getHeightfieldSnapshot(): { heights: Float32Array; resolution: number } {
+    const hf = this.terrain.getHeightfield();
+    return { heights: hf.heights, resolution: hf.resolution };
+  }
+
+  public buildCsMapPayload(meta: {
+    name: string;
+    seed: string;
+    preset: MapPresetId;
+    biome: BiomeId;
+    erosionStrength: number;
+  }): CsMapPayload {
+    const hf = this.terrain.getHeightfield();
+    const res = this.terrain.getResourceData();
+    const water = this.terrain.getWaterData();
+    const packedTrees = this.foliage.exportPackedTrees();
+
+    return {
+      manifest: {
+        version: 1,
+        name: meta.name,
+        seed: meta.seed,
+        preset: meta.preset,
+        biome: meta.biome,
+        seaLevel: this.currentSeaLevel,
+        erosionStrength: meta.erosionStrength,
+        resolution: hf.resolution,
+        resourceResolution: res.resolution,
+        waterResolution: water.resolution,
+        minElevation: MIN_ELEVATION_METERS,
+        maxElevation: MAX_ELEVATION_METERS,
+        waterSources: this.editor.getWaterSources(),
+        savedAt: new Date().toISOString(),
+      },
+      heights: hf.heights,
+      resources: res.data,
+      waterData: water.data,
+      packedTrees,
+    };
+  }
+
+  public setToolSettings(settings: ToolSettings): void {
+    this.editor.setSettings(settings);
+  }
+
+  public setFoliageVisible(visible: boolean): void {
+    this.foliage.setVisible(visible);
+  }
+
+  public undo(): void {
+    this.commandStack.undo();
+  }
+
+  public redo(): void {
+    this.commandStack.redo();
+  }
+
+  public setBiome(biome: BiomeId): void {
+    this.terrain.setBiome(biome);
+    this.water.setBiome(biome);
+    this.foliage.setBiome(biome);
+  }
+
+  public setInfoView(mode: InfoViewMode): void {
+    this.terrain.setInfoView(mode);
+    this.water.setInfoView(mode);
+  }
+
+  public setShowContours(show: boolean): void {
+    this.terrain.setShowContours(show);
+  }
+
+  public setShowTileGrid(show: boolean): void {
+    this.terrain.setShowTileGrid(show);
+  }
+
+  public setTimeOfDay(hours: number): void {
+    this.syncAtmosphere(hours);
+  }
+
+  public setTimePlayback(playing: boolean, speed: number): void {
+    this.isTimePlaying = playing;
+    this.timeSpeed = speed;
+  }
+
+  public resetCamera(): void {
+    this.cameraRig.reset();
+  }
+
+  private syncAtmosphere(hours: number): void {
+    this.timeOfDayHours = ((hours % 24) + 24) % 24;
+    const state = this.atmosphere.setTimeOfDay(this.timeOfDayHours);
+    this.csm.syncAtmosphere(state);
+    this.water.syncAtmosphere(state, this.atmosphere.fog.density);
+  }
+
+  private handleResize(): void {
+    if (this.disposed) return;
+    const width = Math.max(this.container.clientWidth, 1);
+    const height = Math.max(this.container.clientHeight, 1);
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(width, height, false);
+  }
+
+  private startLoop(): void {
+    this.lastFrameMs = performance.now();
+    const tick = (nowMs: number): void => {
+      if (this.disposed) return;
+      this.rafId = window.requestAnimationFrame(tick);
+
+      const rawDeltaMs = Math.max(nowMs - this.lastFrameMs, 0.1);
+      this.lastFrameMs = nowMs;
+      const deltaSec = Math.min(rawDeltaMs / 1000, 0.1);
+      this.elapsedSec += deltaSec;
+
+      this.smoothedFrameMs = THREE.MathUtils.lerp(this.smoothedFrameMs, rawDeltaMs, 0.12);
+
+      if (this.isTimePlaying) {
+        this.syncAtmosphere(this.timeOfDayHours + deltaSec * 0.25 * this.timeSpeed);
+      }
+
+      this.cameraRig.update(deltaSec);
+      this.editor.update(deltaSec);
+      this.csm.update(this.camera);
+      this.terrain.update(this.camera);
+      this.foliage.update(this.camera, this.elapsedSec);
+      this.water.update(this.elapsedSec);
+
+      this.renderer.render(this.scene, this.camera);
+
+      this.frameCounter += 1;
+      this.telemetryAccumMs += rawDeltaMs;
+      if (this.telemetryAccumMs >= 150) {
+        const fps = (this.frameCounter / this.telemetryAccumMs) * 1000;
+        const stats: RenderStats = {
+          fps: Math.round(fps),
+          frameTimeMs: Number(this.smoothedFrameMs.toFixed(1)),
+          drawCalls: this.renderer.info.render.calls,
+          triangles: this.renderer.info.render.triangles,
+          geometries: this.renderer.info.memory.geometries,
+          textures: this.renderer.info.memory.textures,
+          rendererLabel: this.rendererLabel,
+        };
+        this.callbacks.onTelemetry?.(
+          stats,
+          this.cameraRig.getTelemetry(),
+          this.terrain.getVisibleChunkCount(),
+          this.foliage.getTreeCount(),
+          this.foliage.getVisibleTreeCount(),
+        );
+        if (this.isTimePlaying) {
+          this.callbacks.onTimeOfDayChange?.(this.timeOfDayHours);
+        }
+        this.frameCounter = 0;
+        this.telemetryAccumMs = 0;
+      }
+    };
+
+    this.rafId = window.requestAnimationFrame(tick);
+  }
+
+  private readonly onContextLost = (event: Event): void => {
+    event.preventDefault();
+    if (this.rafId !== null) {
+      window.cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    this.callbacks.onContextError?.('WebGL2 context lost. Waiting for GPU recovery...');
+  };
+
+  private readonly onContextRestored = (): void => {
+    this.callbacks.onContextError?.('');
+    this.startLoop();
+  };
+
+  public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+
+    if (this.rafId !== null) {
+      window.cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+
+    this.unsubHistory();
+    this.resizeObserver.disconnect();
+    this.editor.dispose(this.scene);
+    this.cameraRig.detach();
+    this.foliage.dispose(this.scene);
+    this.water.dispose(this.scene);
+    this.terrain.dispose(this.scene);
+    this.csm.dispose();
+    this.atmosphere.dispose(this.scene);
+
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored);
+    this.renderer.dispose();
+    this.renderer.domElement.remove();
+  }
+}
