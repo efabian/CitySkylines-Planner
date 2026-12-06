@@ -418,6 +418,70 @@ body,
   border-radius: 2px;
 }
 
+/* Phase 5 RCI Demand Meter & Sim Controls */
+.sim-section {
+  min-width: 225px;
+}
+
+.sim-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.rci-meter {
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
+  height: 44px;
+  padding: 4px 7px;
+  border-radius: 7px;
+  background: rgba(8, 13, 22, 0.7);
+  border: 1px solid rgba(148, 184, 218, 0.18);
+}
+
+.rci-bar-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  height: 100%;
+  width: 11px;
+  gap: 2px;
+}
+
+.rci-bar-wrap span {
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--text-muted);
+  line-height: 1;
+}
+
+.rci-bar {
+  width: 100%;
+  border-radius: 2px;
+  transition: height 0.25s ease;
+}
+
+.rci-r {
+  background: #4ade80;
+}
+
+.rci-c {
+  background: #38bdf8;
+}
+
+.rci-i {
+  background: #f59e0b;
+}
+
+.sim-speed-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
 .legend-row {
   display: flex;
   flex-wrap: wrap;

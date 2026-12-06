@@ -30,7 +30,9 @@ export function App() {
   const showContours = useAppStore((s) => s.showContours);
   const showTileGrid = useAppStore((s) => s.showTileGrid);
   const showTrees = useAppStore((s) => s.showTrees);
+  const showTraffic = useAppStore((s) => s.showTraffic);
   const bloomEnabled = useAppStore((s) => s.bloomEnabled);
+  const simSpeed = useAppStore((s) => s.simSpeed);
   const toolSettings = useAppStore((s) => s.toolSettings);
   const contextError = useAppStore((s) => s.contextError);
 
@@ -53,6 +55,9 @@ export function App() {
   const setTreeCount = useAppStore((s) => s.setTreeCount);
   const setRoadCounts = useAppStore((s) => s.setRoadCounts);
   const setCityMetrics = useAppStore((s) => s.setCityMetrics);
+  const setCitySimMetrics = useAppStore((s) => s.setCitySimMetrics);
+  const setFollowingVehicle = useAppStore((s) => s.setFollowingVehicle);
+  const setSimSpeed = useAppStore((s) => s.setSimSpeed);
   const setLocalSaveInfo = useAppStore((s) => s.setLocalSaveInfo);
   const setActiveTool = useAppStore((s) => s.setActiveTool);
   const setBrushRadius = useAppStore((s) => s.setBrushRadius);
@@ -461,6 +466,7 @@ export function App() {
           roadNodeCount,
           roadSegmentCount,
           cityMetrics,
+          trafficTelemetry,
         ) =>
           updateTelemetry(
             stats,
@@ -471,6 +477,7 @@ export function App() {
             roadNodeCount,
             roadSegmentCount,
             cityMetrics,
+            trafficTelemetry,
           ),
         onTimeOfDayChange: (hours) => setTimeOfDayHours(hours),
         onContextError: (msg) => setContextError(msg || null),
@@ -482,6 +489,8 @@ export function App() {
         onTreeCountChanged: (count) => setTreeCount(count),
         onRoadGraphChanged: (nodes, segs) => setRoadCounts(nodes, segs),
         onCityMetricsChanged: (metrics) => setCityMetrics(metrics),
+        onCitySimChanged: (simMetrics) => setCitySimMetrics(simMetrics),
+        onFollowVehicleChanged: (following) => setFollowingVehicle(following),
       });
       sceneRef.current = manager;
     } catch (err) {
@@ -496,7 +505,9 @@ export function App() {
     handleTerrainStrokeCommitted,
     handleWaterSourcesChanged,
     setCityMetrics,
+    setCitySimMetrics,
     setContextError,
+    setFollowingVehicle,
     setHistory,
     setHoverTelemetry,
     setRoadCounts,
@@ -597,6 +608,14 @@ export function App() {
   }, [showTrees]);
 
   useEffect(() => {
+    sceneRef.current?.setTrafficVisible(showTraffic);
+  }, [showTraffic]);
+
+  useEffect(() => {
+    sceneRef.current?.setSimSpeed(simSpeed);
+  }, [simSpeed]);
+
+  useEffect(() => {
     sceneRef.current?.setBloomEnabled(bloomEnabled);
   }, [bloomEnabled]);
 
@@ -635,9 +654,17 @@ export function App() {
       } else if (event.code === 'Digit1') {
         setActiveTool('inspect');
       } else if (event.code === 'Escape') {
+        sceneRef.current?.stopFollowingVehicle();
         if (!sceneRef.current?.cancelRoadChain()) {
           setActiveTool('inspect');
         }
+      } else if (event.code === 'Space') {
+        event.preventDefault();
+        const cur = useAppStore.getState().simSpeed;
+        setSimSpeed(cur === 0 ? 1 : 0);
+      } else if (event.code === 'KeyV') {
+        event.preventDefault();
+        sceneRef.current?.toggleFollowVehicle();
       } else if (event.code === 'Digit2') {
         setActiveTool('terraform');
       } else if (event.code === 'Digit3') {
@@ -670,6 +697,7 @@ export function App() {
   }, [
     setActiveTool,
     setBrushRadius,
+    setSimSpeed,
     stepRoadElevation,
     toggleDebugPanel,
     toggleHudHidden,
@@ -701,6 +729,10 @@ export function App() {
     sceneRef.current?.clearZonesAndBuildings();
   }, []);
 
+  const handleToggleFollowVehicle = useCallback(() => {
+    sceneRef.current?.toggleFollowVehicle();
+  }, []);
+
   return (
     <main className="app-shell">
       <div ref={viewportRef} className="viewport-canvas-host" />
@@ -725,6 +757,7 @@ export function App() {
           onImportCsMap={handleImportCsMap}
           onGrowShowcaseCity={handleGrowShowcaseCity}
           onClearCity={handleClearCity}
+          onToggleFollowVehicle={handleToggleFollowVehicle}
           onUndo={handleUndo}
           onRedo={handleRedo}
         />

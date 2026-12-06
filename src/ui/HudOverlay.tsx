@@ -1,7 +1,7 @@
 import { CELL_SIZE_METERS, MAP_SIZE_METERS, MAP_TILES_PER_SIDE } from '../core/constants';
 import { TIME_PRESETS } from '../core/types';
 import type { MapPresetId } from '../map/types';
-import { useAppStore, type TimeSpeed } from '../store/useAppStore';
+import { useAppStore, type SimSpeed, type TimeSpeed } from '../store/useAppStore';
 import { DebugPanel } from './DebugPanel';
 import { EditorToolbar } from './EditorToolbar';
 import { MapEditorPanel } from './MapEditorPanel';
@@ -18,6 +18,7 @@ interface HudOverlayProps {
   onImportCsMap: (file: File) => void;
   onGrowShowcaseCity: () => void;
   onClearCity: () => void;
+  onToggleFollowVehicle: () => void;
   onUndo: () => void;
   onRedo: () => void;
 }
@@ -41,6 +42,7 @@ export function HudOverlay({
   onImportCsMap,
   onGrowShowcaseCity,
   onClearCity,
+  onToggleFollowVehicle,
   onUndo,
   onRedo,
 }: HudOverlayProps) {
@@ -54,7 +56,12 @@ export function HudOverlay({
   const showContours = useAppStore((s) => s.showContours);
   const showTileGrid = useAppStore((s) => s.showTileGrid);
   const showTrees = useAppStore((s) => s.showTrees);
+  const showTraffic = useAppStore((s) => s.showTraffic);
   const bloomEnabled = useAppStore((s) => s.bloomEnabled);
+  const simSpeed = useAppStore((s) => s.simSpeed);
+  const isFollowingVehicle = useAppStore((s) => s.isFollowingVehicle);
+  const citySimMetrics = useAppStore((s) => s.citySimMetrics);
+  const traffic = useAppStore((s) => s.trafficTelemetry);
   const isGenerating = useAppStore((s) => s.isGenerating);
   const generationProgress = useAppStore((s) => s.generationProgress);
   const worker = useAppStore((s) => s.workerStatus);
@@ -67,7 +74,9 @@ export function HudOverlay({
   const toggleContours = useAppStore((s) => s.toggleContours);
   const toggleTileGrid = useAppStore((s) => s.toggleTileGrid);
   const toggleTrees = useAppStore((s) => s.toggleTrees);
+  const toggleTraffic = useAppStore((s) => s.toggleTraffic);
   const toggleBloom = useAppStore((s) => s.toggleBloom);
+  const setSimSpeed = useAppStore((s) => s.setSimSpeed);
   const toggleHudHidden = useAppStore((s) => s.toggleHudHidden);
 
   if (hudHidden) {
@@ -96,7 +105,7 @@ export function HudOverlay({
           <div className="glass-panel brand-card">
             <div className="brand-title-row">
               <span className="brand-title">CITY PLANNER</span>
-              <span className="phase-pill">PHASE 4 · SKYLINE SHOWCASE</span>
+              <span className="phase-pill">PHASE 5 · LIVE TRAFFIC &amp; SIM</span>
             </div>
             <div className="brand-meta">
               <span>
@@ -212,6 +221,65 @@ export function HudOverlay({
 
           <div className="dock-divider" />
 
+          {/* Cities: Skylines RCI Demand Bars & Simulation Speed */}
+          <div className="dock-section sim-section">
+            <div className="time-header">
+              <span className="dock-label">SIM &amp; RCI</span>
+              <span className="mono-text" style={{ fontSize: 11 }}>
+                {traffic.activeVehicles} cars · {traffic.trafficFlowPct}% flow
+              </span>
+            </div>
+            <div className="sim-row">
+              <div className="rci-meter" title="Residential / Commercial / Industrial-Office Demand">
+                <div className="rci-bar-wrap">
+                  <div
+                    className="rci-bar rci-r"
+                    style={{ height: `${Math.max(8, Math.round((citySimMetrics.rci.residential + 40) / 1.4))}%` }}
+                  />
+                  <span>R</span>
+                </div>
+                <div className="rci-bar-wrap">
+                  <div
+                    className="rci-bar rci-c"
+                    style={{ height: `${Math.max(8, Math.round((citySimMetrics.rci.commercial + 40) / 1.4))}%` }}
+                  />
+                  <span>C</span>
+                </div>
+                <div className="rci-bar-wrap">
+                  <div
+                    className="rci-bar rci-i"
+                    style={{ height: `${Math.max(8, Math.round((citySimMetrics.rci.industrial + 40) / 1.4))}%` }}
+                  />
+                  <span>I</span>
+                </div>
+              </div>
+
+              <div className="sim-speed-group">
+                {([0, 1, 2, 3] as SimSpeed[]).map((spd) => (
+                  <button
+                    key={spd}
+                    type="button"
+                    className={`dock-btn compact ${simSpeed === spd ? 'active' : ''}`}
+                    onClick={() => setSimSpeed(spd)}
+                    title={spd === 0 ? 'Pause traffic simulation (Space)' : `${spd}× traffic speed`}
+                  >
+                    {spd === 0 ? '❚❚' : `${spd}×`}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className={`dock-btn compact ${isFollowingVehicle ? 'active' : ''}`}
+                  onClick={onToggleFollowVehicle}
+                  title="Follow a live vehicle through the city (V)"
+                >
+                  Follow Car <span className="kbd-badge">V</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="dock-divider" />
+
           <div className="dock-section tools-section">
             <span className="dock-label">LAYERS &amp; VIEWPORT</span>
             <div className="tool-btn-row">
@@ -231,6 +299,13 @@ export function HudOverlay({
               </button>
               <button
                 type="button"
+                className={`dock-btn ${showTraffic ? 'active' : ''}`}
+                onClick={toggleTraffic}
+              >
+                Traffic
+              </button>
+              <button
+                type="button"
                 className={`dock-btn ${showContours ? 'active' : ''}`}
                 onClick={toggleContours}
               >
@@ -241,14 +316,14 @@ export function HudOverlay({
                 className={`dock-btn ${showTileGrid ? 'active' : ''}`}
                 onClick={toggleTileGrid}
               >
-                5×5 Tiles
+                Tiles
               </button>
               <button
                 type="button"
                 className={`dock-btn ${bloomEnabled ? 'active' : ''}`}
                 onClick={toggleBloom}
               >
-                HDR Bloom
+                Bloom
               </button>
               <button type="button" className="dock-btn" onClick={onResetCamera}>
                 Reset <span className="kbd-badge">Home</span>
@@ -270,7 +345,9 @@ export function HudOverlay({
         <div className="controls-hint">
           <span>1–8: Tools</span>
           <span>·</span>
-          <span>PgUp/PgDn: Road Elev</span>
+          <span>Space: Pause Sim</span>
+          <span>·</span>
+          <span>V: Follow Car</span>
           <span>·</span>
           <span>WASD / MMB: Pan</span>
           <span>·</span>

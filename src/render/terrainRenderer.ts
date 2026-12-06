@@ -44,6 +44,9 @@ const INFO_VIEW_INDEX: Record<InfoViewMode, number> = {
   'water-flow': 4,
   slope: 5,
   zoning: 6,
+  traffic: 7,
+  'land-value': 8,
+  noise: 9,
 };
 
 interface TerrainChunkNode {
@@ -264,6 +267,7 @@ export class TerrainRenderer {
   private readonly normalSplatTex: THREE.DataTexture;
   private readonly resourceTex: THREE.DataTexture;
   private readonly waterDataTex: THREE.DataTexture;
+  private readonly simFieldTex: THREE.DataTexture;
 
   private readonly sharedUniforms: Record<string, THREE.IUniform>;
   private readonly frustum = new THREE.Frustum();
@@ -337,12 +341,26 @@ export class TerrainRenderer {
     this.waterDataTex.wrapT = THREE.ClampToEdgeWrapping;
     this.waterDataTex.needsUpdate = true;
 
+    this.simFieldTex = new THREE.DataTexture(
+      new Uint8Array(128 * 128 * 4),
+      128,
+      128,
+      THREE.RGBAFormat,
+      THREE.UnsignedByteType,
+    );
+    this.simFieldTex.minFilter = THREE.LinearFilter;
+    this.simFieldTex.magFilter = THREE.LinearFilter;
+    this.simFieldTex.wrapS = THREE.ClampToEdgeWrapping;
+    this.simFieldTex.wrapT = THREE.ClampToEdgeWrapping;
+    this.simFieldTex.needsUpdate = true;
+
     const biome = BIOMES.temperate;
     this.sharedUniforms = {
       uHeightTex: { value: this.heightTex },
       uNormalSplatTex: { value: this.normalSplatTex },
       uResourceTex: { value: this.resourceTex },
       uWaterDataTex: { value: this.waterDataTex },
+      uSimFieldTex: { value: this.simFieldTex },
       uHeightTexSize: { value: HEIGHTFIELD_RESOLUTION },
       uWaterTexSize: { value: 256 },
       uMapSize: { value: MAP_SIZE_METERS },
@@ -465,6 +483,10 @@ export class TerrainRenderer {
     if (seaLevel !== undefined) {
       this.sharedUniforms['uSeaLevel']!.value = seaLevel;
     }
+  }
+
+  public applySimFieldData(fieldBuffer: Uint8Array, resolution: number): void {
+    this.updateDataTexture(this.simFieldTex, fieldBuffer, resolution);
   }
 
   /**
@@ -712,6 +734,7 @@ export class TerrainRenderer {
           uniform sampler2D uNormalSplatTex;
           uniform sampler2D uResourceTex;
           uniform sampler2D uWaterDataTex;
+          uniform sampler2D uSimFieldTex;
           uniform float uWaterTexSize;
           uniform float uMapSize;
           uniform float uMapHalfSize;
@@ -827,9 +850,31 @@ export class TerrainRenderer {
             resCol = mix(resCol, vec3(0.26, 0.42, 0.88), smoothstep(0.15, 0.75, res.b) * 0.88); // Ore
             resCol = mix(resCol, vec3(0.16, 0.12, 0.24), smoothstep(0.15, 0.7, res.a) * 0.90);  // Oil
             finalAlbedo = resCol;
-          } else if (uInfoViewMode == 4 || uInfoViewMode == 6) {
-            // Water Flow or Zoning white-out base
+          } else if (uInfoViewMode == 4 || uInfoViewMode == 6 || uInfoViewMode == 7) {
+            // Water Flow, Zoning, or Traffic white-out base
             finalAlbedo = vec3(0.84, 0.87, 0.90) * mix(0.82, 1.02, cavityAO);
+          } else if (uInfoViewMode == 8) {
+            // Land Value heatmap (alabaster -> cool teal -> verdant green -> bright gold)
+            vec4 simF = texture2D(uSimFieldTex, vTerrainUv);
+            float lv = simF.r;
+            vec3 baseW = vec3(0.84, 0.87, 0.90);
+            vec3 lvLow = vec3(0.24, 0.62, 0.82);
+            vec3 lvMid = vec3(0.18, 0.78, 0.44);
+            vec3 lvHigh = vec3(0.96, 0.82, 0.20);
+            vec3 lvCol = lv < 0.45
+              ? mix(lvLow, lvMid, lv / 0.45)
+              : mix(lvMid, lvHigh, (lv - 0.45) / 0.55);
+            finalAlbedo = mix(baseW, lvCol, smoothstep(0.03, 0.25, lv) * 0.85) * mix(0.82, 1.02, cavityAO);
+          } else if (uInfoViewMode == 9) {
+            // Noise & Ground Pollution heatmap (alabaster -> amber -> crimson noise + purple industrial pollution)
+            vec4 simF = texture2D(uSimFieldTex, vTerrainUv);
+            float noiseV = simF.g;
+            float pollV = simF.b;
+            vec3 baseW = vec3(0.85, 0.88, 0.90);
+            vec3 noiseCol = mix(vec3(0.96, 0.76, 0.22), vec3(0.90, 0.18, 0.20), smoothstep(0.25, 0.85, noiseV));
+            vec3 outCol = mix(baseW, noiseCol, smoothstep(0.05, 0.65, noiseV) * 0.86);
+            outCol = mix(outCol, vec3(0.46, 0.18, 0.54), smoothstep(0.06, 0.55, pollV) * 0.90);
+            finalAlbedo = outCol * mix(0.82, 1.02, cavityAO);
           } else if (uInfoViewMode == 5) {
             // Buildable Slope overlay
             if (worldY <= uSeaLevel + 0.4 || waterDepth > 0.15) {
@@ -1034,5 +1079,6 @@ export class TerrainRenderer {
     this.normalSplatTex.dispose();
     this.resourceTex.dispose();
     this.waterDataTex.dispose();
+    this.simFieldTex.dispose();
   }
 }

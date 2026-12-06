@@ -11,6 +11,8 @@ import type {
 import type { BiomeId, InfoViewMode, MapPresetId, MapStats } from '../map/types';
 import type { RoadTypeId } from '../network/roadTypes';
 import type { CityMetrics } from '../render/sceneManager';
+import type { CitySimMetrics } from '../sim/citySim';
+import type { TrafficTelemetry } from '../sim/trafficSim';
 import type {
   EditorToolId,
   HoverTelemetry,
@@ -24,6 +26,7 @@ import type {
 import type { ZoneTypeId } from '../zoning/zoneTypes';
 
 export type TimeSpeed = 1 | 2 | 4;
+export type SimSpeed = 0 | 1 | 2 | 3;
 
 interface AppState {
   // Map generation & visual controls
@@ -36,7 +39,10 @@ interface AppState {
   showContours: boolean;
   showTileGrid: boolean;
   showTrees: boolean;
+  showTraffic: boolean;
   bloomEnabled: boolean;
+  simSpeed: SimSpeed;
+  isFollowingVehicle: boolean;
 
   // Phase 2, 3 & 4 Editor Tools, Roads, Zoning & Skyline
   toolSettings: ToolSettings;
@@ -49,6 +55,8 @@ interface AppState {
   roadNodeCount: number;
   roadSegmentCount: number;
   cityMetrics: CityMetrics;
+  citySimMetrics: CitySimMetrics;
+  trafficTelemetry: TrafficTelemetry;
   hasLocalSave: boolean;
   lastSavedAt: string | null;
 
@@ -83,7 +91,10 @@ interface AppState {
   toggleContours: () => void;
   toggleTileGrid: () => void;
   toggleTrees: () => void;
+  toggleTraffic: () => void;
   toggleBloom: () => void;
+  setSimSpeed: (speed: SimSpeed) => void;
+  setFollowingVehicle: (following: boolean) => void;
 
   setActiveTool: (tool: EditorToolId) => void;
   setTerraformBrush: (brush: TerraformBrushId) => void;
@@ -109,6 +120,7 @@ interface AppState {
   setTreeCount: (count: number) => void;
   setRoadCounts: (nodes: number, segments: number) => void;
   setCityMetrics: (metrics: CityMetrics) => void;
+  setCitySimMetrics: (metrics: CitySimMetrics) => void;
   setLocalSaveInfo: (hasSave: boolean, savedAt: string | null) => void;
 
   setGenerationState: (
@@ -135,6 +147,7 @@ interface AppState {
     roadNodeCount: number,
     roadSegmentCount: number,
     cityMetrics: CityMetrics,
+    trafficTelemetry: TrafficTelemetry,
   ) => void;
   setWorkerStatus: (patch: Partial<WorkerStatus>) => void;
 }
@@ -168,7 +181,10 @@ export const useAppStore = create<AppState>()((set) => ({
   showContours: false,
   showTileGrid: true,
   showTrees: true,
+  showTraffic: true,
   bloomEnabled: true,
+  simSpeed: 1,
+  isFollowingVehicle: false,
 
   toolSettings: { ...INITIAL_TOOL_SETTINGS },
   hoverTelemetry: {
@@ -208,6 +224,19 @@ export const useAppStore = create<AppState>()((set) => ({
     estimatedPopulation: 0,
     zonedCells: 0,
     totalZoneCells: 0,
+  },
+  citySimMetrics: {
+    rci: { residential: 78, commercial: 46, industrial: 62 },
+    averageLandValue: 42,
+    averageNoisePct: 8,
+    jobsCapacity: 0,
+    housingCapacity: 0,
+  },
+  trafficTelemetry: {
+    activeVehicles: 0,
+    activeTrains: 0,
+    trafficFlowPct: 100,
+    averageSpeedKmh: 0,
   },
   hasLocalSave: false,
   lastSavedAt: null,
@@ -272,7 +301,10 @@ export const useAppStore = create<AppState>()((set) => ({
   toggleContours: () => set((s) => ({ showContours: !s.showContours })),
   toggleTileGrid: () => set((s) => ({ showTileGrid: !s.showTileGrid })),
   toggleTrees: () => set((s) => ({ showTrees: !s.showTrees })),
+  toggleTraffic: () => set((s) => ({ showTraffic: !s.showTraffic })),
   toggleBloom: () => set((s) => ({ bloomEnabled: !s.bloomEnabled })),
+  setSimSpeed: (simSpeed) => set({ simSpeed }),
+  setFollowingVehicle: (isFollowingVehicle) => set({ isFollowingVehicle }),
 
   setActiveTool: (activeTool) =>
     set((s) => ({
@@ -357,6 +389,7 @@ export const useAppStore = create<AppState>()((set) => ({
   setTreeCount: (treeCount) => set({ treeCount }),
   setRoadCounts: (roadNodeCount, roadSegmentCount) => set({ roadNodeCount, roadSegmentCount }),
   setCityMetrics: (cityMetrics) => set({ cityMetrics }),
+  setCitySimMetrics: (citySimMetrics) => set({ citySimMetrics }),
   setLocalSaveInfo: (hasLocalSave, lastSavedAt) => set({ hasLocalSave, lastSavedAt }),
 
   setGenerationState: (isGenerating, progress = null, notice) =>
@@ -384,6 +417,7 @@ export const useAppStore = create<AppState>()((set) => ({
     roadNodeCount,
     roadSegmentCount,
     cityMetrics,
+    trafficTelemetry,
   ) =>
     set({
       renderStats,
@@ -394,6 +428,7 @@ export const useAppStore = create<AppState>()((set) => ({
       roadNodeCount,
       roadSegmentCount,
       cityMetrics,
+      trafficTelemetry,
     }),
   setWorkerStatus: (patch) =>
     set((state) => ({

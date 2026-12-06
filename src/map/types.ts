@@ -7,7 +7,10 @@ export type InfoViewMode =
   | 'resources'
   | 'water-flow'
   | 'slope'
-  | 'zoning';
+  | 'zoning'
+  | 'traffic'
+  | 'land-value'
+  | 'noise';
 
 export interface MapPresetInfo {
   id: MapPresetId;

@@ -11,6 +11,8 @@ export function DebugPanel() {
   const roadNodeCount = useAppStore((s) => s.roadNodeCount);
   const roadSegmentCount = useAppStore((s) => s.roadSegmentCount);
   const cityMetrics = useAppStore((s) => s.cityMetrics);
+  const citySimMetrics = useAppStore((s) => s.citySimMetrics);
+  const traffic = useAppStore((s) => s.trafficTelemetry);
   const worker = useAppStore((s) => s.workerStatus);
   const mapStats = useAppStore((s) => s.mapStats);
 
@@ -65,6 +67,16 @@ export function DebugPanel() {
           <span className="debug-value">
             {cityMetrics.buildingCount} · {cityMetrics.estimatedPopulation.toLocaleString()}
           </span>
+        </div>
+        <div className="debug-row">
+          <span className="debug-label">Traffic / Flow</span>
+          <span className="debug-value">
+            {traffic.activeVehicles} cars · {traffic.trafficFlowPct}%
+          </span>
+        </div>
+        <div className="debug-row">
+          <span className="debug-label">Land Value</span>
+          <span className="debug-value">${citySimMetrics.averageLandValue}/m²</span>
         </div>
         <div className="debug-row">
           <span className="debug-label">Geo / Tex</span>

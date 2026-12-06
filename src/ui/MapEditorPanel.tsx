@@ -24,6 +24,9 @@ const INFO_VIEWS: ReadonlyArray<{ id: InfoViewMode; label: string }> = [
   { id: 'water-flow', label: 'Water Flow' },
   { id: 'slope', label: 'Buildable' },
   { id: 'zoning', label: 'Zoning' },
+  { id: 'traffic', label: 'Traffic' },
+  { id: 'land-value', label: 'Land Value' },
+  { id: 'noise', label: 'Noise' },
 ];
 
 const RANDOM_SEEDS = [
@@ -286,6 +289,45 @@ export function MapEditorPanel({
             </span>
             <span className="legend-chip">
               <i style={{ background: '#f59e0b' }} /> Ind
+            </span>
+          </div>
+        )}
+        {infoViewMode === 'traffic' && (
+          <div className="legend-row">
+            <span className="legend-chip">
+              <i style={{ background: '#22c55e' }} /> Free Flow
+            </span>
+            <span className="legend-chip">
+              <i style={{ background: '#f59e0b' }} /> Busy
+            </span>
+            <span className="legend-chip">
+              <i style={{ background: '#ef4444' }} /> Congested
+            </span>
+          </div>
+        )}
+        {infoViewMode === 'land-value' && (
+          <div className="legend-row">
+            <span className="legend-chip">
+              <i style={{ background: '#3d9ed1' }} /> Low
+            </span>
+            <span className="legend-chip">
+              <i style={{ background: '#2ec770' }} /> High
+            </span>
+            <span className="legend-chip">
+              <i style={{ background: '#f5d133' }} /> Prime
+            </span>
+          </div>
+        )}
+        {infoViewMode === 'noise' && (
+          <div className="legend-row">
+            <span className="legend-chip">
+              <i style={{ background: '#f5c238' }} /> Moderate
+            </span>
+            <span className="legend-chip">
+              <i style={{ background: '#e62e33' }} /> Loud
+            </span>
+            <span className="legend-chip">
+              <i style={{ background: '#752e8a' }} /> Pollution
             </span>
           </div>
         )}

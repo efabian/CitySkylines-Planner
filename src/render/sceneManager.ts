@@ -24,6 +24,9 @@ import { EditorController } from '../tools/editorController';
 import { RoadToolController } from '../tools/roadToolController';
 import type { HoverTelemetry, RoadDraftTelemetry, ToolSettings } from '../tools/types';
 import { ZoneToolController } from '../tools/zoneToolController';
+import { computeCitySimFields, type CitySimMetrics } from '../sim/citySim';
+import { LaneGraph } from '../sim/laneGraph';
+import { TrafficSim, type TrafficTelemetry } from '../sim/trafficSim';
 import { packZoneLots } from '../zoning/lotPacker';
 import { generateShowcaseCity } from '../zoning/showcaseCityGenerator';
 import { ZoneGrid, type SerializedZoneAssignments } from '../zoning/zoneGrid';
@@ -34,6 +37,7 @@ import { CSMController } from './csmController';
 import { PostProcessingPipeline } from './postProcessing';
 import { RoadRenderer } from './roadRenderer';
 import { TerrainRenderer } from './terrainRenderer';
+import { TrafficRenderer } from './trafficRenderer';
 import { WaterRenderer } from './waterRenderer';
 
 export interface CityMetrics {
@@ -53,6 +57,7 @@ export interface SceneManagerCallbacks {
     roadNodeCount: number,
     roadSegmentCount: number,
     cityMetrics: CityMetrics,
+    trafficTelemetry: TrafficTelemetry,
   ) => void;
   onTimeOfDayChange?: (hours: number) => void;
   onContextError?: (message: string) => void;
@@ -64,6 +69,8 @@ export interface SceneManagerCallbacks {
   onTreeCountChanged?: (count: number) => void;
   onRoadGraphChanged?: (nodeCount: number, segmentCount: number) => void;
   onCityMetricsChanged?: (metrics: CityMetrics) => void;
+  onCitySimChanged?: (metrics: CitySimMetrics) => void;
+  onFollowVehicleChanged?: (following: boolean) => void;
 }
 
 /**
@@ -85,6 +92,9 @@ export class SceneManager {
   public readonly roadRenderer: RoadRenderer;
   public readonly zoneGrid: ZoneGrid;
   public readonly cityRenderer: CityRenderer;
+  public readonly laneGraph: LaneGraph;
+  public readonly trafficSim: TrafficSim;
+  public readonly trafficRenderer: TrafficRenderer;
   public readonly postProcessing: PostProcessingPipeline;
   public readonly commandStack: CommandStack;
   public readonly editor: EditorController;
@@ -107,6 +117,8 @@ export class SceneManager {
   private timeOfDayHours = 16.4;
   private isTimePlaying = false;
   private timeSpeed = 1;
+  private simSpeed = 1;
+  private followVehicleId: number | null = null;
   private currentSeaLevel = 0;
   private currentSeed = 'skylines-bay-01';
   private currentInfoView: InfoViewMode = 'none';
@@ -179,6 +191,9 @@ export class SceneManager {
     this.roadRenderer = new RoadRenderer(this.scene, this.renderer, this.csm);
     this.zoneGrid = new ZoneGrid();
     this.cityRenderer = new CityRenderer(this.scene, this.renderer, this.csm);
+    this.laneGraph = new LaneGraph();
+    this.trafficSim = new TrafficSim();
+    this.trafficRenderer = new TrafficRenderer(this.scene, this.csm);
     this.postProcessing = new PostProcessingPipeline(
       this.renderer,
       this.scene,
@@ -186,6 +201,12 @@ export class SceneManager {
       width,
       height,
     );
+
+    this.cameraRig.setOnUserPan(() => {
+      if (this.followVehicleId !== null) {
+        this.stopFollowingVehicle();
+      }
+    });
 
     this.commandStack = new CommandStack(50);
     this.unsubHistory = this.commandStack.subscribe((snap) => {
@@ -336,6 +357,8 @@ export class SceneManager {
 
     this.roadRenderer.rebuildFromGraph(this.roadGraph, hf, data.seaLevel);
     this.rebuildZonesAndCity(false, false, options.restoredZones ?? null);
+    this.trafficSim.reset(options.seed);
+    this.rebuildTrafficAndSimFields();
 
     this.callbacks.onTreeCountChanged?.(this.foliage.getTreeCount());
     this.callbacks.onRoadGraphChanged?.(
@@ -401,6 +424,7 @@ export class SceneManager {
       this.currentSeaLevel,
       this.shouldShowZoneOverlay(),
     );
+    this.rebuildTrafficAndSimFields();
 
     this.callbacks.onTreeCountChanged?.(this.foliage.getTreeCount());
     this.callbacks.onRoadGraphChanged?.(
@@ -542,6 +566,35 @@ export class SceneManager {
     this.postProcessing.setEnabled(enabled);
   }
 
+  public setTrafficVisible(visible: boolean): void {
+    this.trafficRenderer.setVisible(visible);
+  }
+
+  public setSimSpeed(speed: number): void {
+    this.simSpeed = Math.max(0, Math.min(3, speed));
+  }
+
+  public toggleFollowVehicle(): boolean {
+    if (this.followVehicleId !== null) {
+      this.stopFollowingVehicle();
+      return false;
+    }
+    const target = this.trafficSim.pickRandomRoadVehicle();
+    if (!target) {
+      this.callbacks.onFollowVehicleChanged?.(false);
+      return false;
+    }
+    this.followVehicleId = target.id;
+    this.callbacks.onFollowVehicleChanged?.(true);
+    return true;
+  }
+
+  public stopFollowingVehicle(): void {
+    if (this.followVehicleId === null) return;
+    this.followVehicleId = null;
+    this.callbacks.onFollowVehicleChanged?.(false);
+  }
+
   public cancelRoadChain(): boolean {
     if (this.roadTool.hasActiveChain()) {
       this.roadTool.cancelDraft();
@@ -576,6 +629,13 @@ export class SceneManager {
     this.water.setInfoView(mode);
     this.cityRenderer.setInfoView(mode);
     this.cityRenderer.setZoneOverlayVisible(this.shouldShowZoneOverlay());
+    this.trafficRenderer.setTrafficInfoView(
+      mode === 'traffic',
+      this.roadGraph,
+      this.trafficSim,
+      this.terrain.getHeightfield(),
+      this.currentSeaLevel,
+    );
   }
 
   public setShowContours(show: boolean): void {
@@ -650,7 +710,36 @@ export class SceneManager {
       this.currentSeaLevel,
       this.shouldShowZoneOverlay(),
     );
+    this.rebuildTrafficAndSimFields();
     this.emitCityMetrics();
+  }
+
+  private rebuildTrafficAndSimFields(): void {
+    const hf = this.terrain.getHeightfield();
+    const water = this.terrain.getWaterData();
+
+    this.laneGraph.rebuildFromRoadGraph(this.roadGraph, hf, this.currentSeaLevel);
+    this.trafficSim.syncWithLaneGraph(this.laneGraph, this.cityRenderer.getEstimatedPopulation());
+    if (this.currentInfoView === 'traffic') {
+      this.trafficRenderer.setTrafficInfoView(
+        true,
+        this.roadGraph,
+        this.trafficSim,
+        hf,
+        this.currentSeaLevel,
+      );
+    }
+
+    const simResult = computeCitySimFields(
+      hf,
+      water.data,
+      water.resolution,
+      this.currentSeaLevel,
+      this.roadGraph,
+      this.zoneGrid,
+    );
+    this.terrain.applySimFieldData(simResult.fieldBuffer, simResult.resolution);
+    this.callbacks.onCitySimChanged?.(simResult.metrics);
   }
 
   private getCityMetrics(): CityMetrics {
@@ -673,6 +762,7 @@ export class SceneManager {
     this.water.syncAtmosphere(state, this.atmosphere.fog.density);
     this.roadRenderer.setNightFactor(state.nightFactor);
     this.cityRenderer.setNightFactor(state.nightFactor);
+    this.trafficRenderer.setNightFactor(state.nightFactor);
     this.postProcessing.setNightFactor(state.nightFactor);
   }
 
@@ -705,12 +795,40 @@ export class SceneManager {
         this.syncAtmosphere(this.timeOfDayHours + deltaSec * 0.25 * this.timeSpeed);
       }
 
+      if (this.simSpeed > 0) {
+        this.trafficSim.step(
+          deltaSec * this.simSpeed,
+          this.laneGraph,
+          this.cityRenderer.getEstimatedPopulation(),
+        );
+      }
+
+      if (this.followVehicleId !== null) {
+        let v = this.trafficSim.getVehicleById(this.followVehicleId);
+        if (!v) {
+          v = this.trafficSim.pickRandomRoadVehicle() ?? undefined;
+          this.followVehicleId = v ? v.id : null;
+          if (!v) this.callbacks.onFollowVehicleChanged?.(false);
+        }
+        if (v) {
+          this.cameraRig.followPose(v.x, v.y, v.z, v.yaw);
+        }
+      }
+
       this.cameraRig.update(deltaSec);
       this.editor.update(deltaSec);
       this.csm.update(this.camera);
       this.terrain.update(this.camera);
       this.foliage.update(this.camera, this.elapsedSec);
       this.cityRenderer.update(deltaSec);
+      this.trafficRenderer.syncFromSim(
+        this.trafficSim,
+        this.laneGraph,
+        this.roadGraph,
+        this.terrain.getHeightfield(),
+        this.currentSeaLevel,
+        deltaSec,
+      );
       this.water.update(this.elapsedSec);
 
       this.postProcessing.render(this.renderer, this.scene, this.camera);
@@ -737,6 +855,7 @@ export class SceneManager {
           this.roadGraph.getNodeCount(),
           this.roadGraph.getSegmentCount(),
           this.getCityMetrics(),
+          this.trafficSim.getTelemetry(),
         );
         if (this.isTimePlaying) {
           this.callbacks.onTimeOfDayChange?.(this.timeOfDayHours);
@@ -779,6 +898,7 @@ export class SceneManager {
     this.editor.dispose(this.scene);
     this.cameraRig.detach();
     this.postProcessing.dispose();
+    this.trafficRenderer.dispose(this.scene);
     this.cityRenderer.dispose(this.scene);
     this.roadRenderer.dispose(this.scene);
     this.foliage.dispose(this.scene);

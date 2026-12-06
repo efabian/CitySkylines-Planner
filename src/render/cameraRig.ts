@@ -44,6 +44,7 @@ export class CameraRig {
   private readonly drag: DragState = { mode: 'none', lastX: 0, lastY: 0 };
 
   private domElement: HTMLElement | null = null;
+  private onUserPanCallback: (() => void) | null = null;
   private readonly forwardVec = new THREE.Vector3();
   private readonly rightVec = new THREE.Vector3();
   private readonly raycaster = new THREE.Raycaster();
@@ -66,6 +67,29 @@ export class CameraRig {
   public setHeightSampler(sampler: HeightSampler): void {
     this.heightSampler = sampler;
     this.applyCameraTransform();
+  }
+
+  public setOnUserPan(callback: (() => void) | null): void {
+    this.onUserPanCallback = callback;
+  }
+
+  /**
+   * Smoothly guides the camera behind a moving vehicle without snapping abruptly.
+   */
+  public followPose(x: number, y: number, z: number, vehicleYawRad: number): void {
+    this.desiredTarget.set(
+      THREE.MathUtils.clamp(x, -this.panLimit, this.panLimit),
+      y + 2.2,
+      THREE.MathUtils.clamp(z, -this.panLimit, this.panLimit),
+    );
+    // Position camera behind the vehicle (opposite its heading) with gentle shortest-arc yaw wrap
+    const targetCamYaw = vehicleYawRad + Math.PI;
+    let deltaYaw = targetCamYaw - this.desiredYawRad;
+    while (deltaYaw > Math.PI) deltaYaw -= Math.PI * 2;
+    while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2;
+    this.desiredYawRad += deltaYaw * 0.14;
+    this.desiredPitchRad = THREE.MathUtils.degToRad(19);
+    this.desiredDistance = 48;
   }
 
   public attach(element: HTMLElement): void {
@@ -198,6 +222,7 @@ export class CameraRig {
     if (this.pressedKeys.has('KeyF')) pitchInput -= 1;
 
     if (forwardInput !== 0 || rightInput !== 0) {
+      this.onUserPanCallback?.();
       const length = Math.hypot(forwardInput, rightInput);
       const normForward = forwardInput / length;
       const normRight = rightInput / length;
@@ -275,6 +300,7 @@ export class CameraRig {
     if (this.drag.mode === 'orbit') {
       this.orbitBy(-dx * CAMERA_CONFIG.orbitSensitivity, dy * CAMERA_CONFIG.orbitSensitivity);
     } else if (this.drag.mode === 'pan') {
+      this.onUserPanCallback?.();
       const worldPerPixel = (this.distance * 0.00145);
       this.forwardVec.set(-Math.sin(this.yawRad), 0, -Math.cos(this.yawRad));
       this.rightVec.set(Math.cos(this.yawRad), 0, -Math.sin(this.yawRad));
