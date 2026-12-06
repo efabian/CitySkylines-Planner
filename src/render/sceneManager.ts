@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FoliageSystem } from '../buildings/foliageSystem';
+import { FoliageSystem, type TreeRecord } from '../buildings/foliageSystem';
 import { CommandStack, type CommandStackSnapshot } from '../core/commandStack';
 import {
   CAMERA_CONFIG,
@@ -23,12 +23,25 @@ import { clearTreesAlongRoad } from '../network/terrainGrading';
 import { EditorController } from '../tools/editorController';
 import { RoadToolController } from '../tools/roadToolController';
 import type { HoverTelemetry, RoadDraftTelemetry, ToolSettings } from '../tools/types';
+import { ZoneToolController } from '../tools/zoneToolController';
+import { packZoneLots } from '../zoning/lotPacker';
+import { generateShowcaseCity } from '../zoning/showcaseCityGenerator';
+import { ZoneGrid, type SerializedZoneAssignments } from '../zoning/zoneGrid';
 import { Atmosphere } from './atmosphere';
 import { CameraRig } from './cameraRig';
+import { CityRenderer } from './cityRenderer';
 import { CSMController } from './csmController';
+import { PostProcessingPipeline } from './postProcessing';
 import { RoadRenderer } from './roadRenderer';
 import { TerrainRenderer } from './terrainRenderer';
 import { WaterRenderer } from './waterRenderer';
+
+export interface CityMetrics {
+  buildingCount: number;
+  estimatedPopulation: number;
+  zonedCells: number;
+  totalZoneCells: number;
+}
 
 export interface SceneManagerCallbacks {
   onTelemetry?: (
@@ -39,6 +52,7 @@ export interface SceneManagerCallbacks {
     visibleTrees: number,
     roadNodeCount: number,
     roadSegmentCount: number,
+    cityMetrics: CityMetrics,
   ) => void;
   onTimeOfDayChange?: (hours: number) => void;
   onContextError?: (message: string) => void;
@@ -49,11 +63,13 @@ export interface SceneManagerCallbacks {
   onWaterSourcesChanged?: (sources: WaterSourceSpec[]) => void;
   onTreeCountChanged?: (count: number) => void;
   onRoadGraphChanged?: (nodeCount: number, segmentCount: number) => void;
+  onCityMetricsChanged?: (metrics: CityMetrics) => void;
 }
 
 /**
- * Owns the Three.js WebGL2 renderer, CSM shadows, CDLOD terrain, dynamic water,
- * procedural multi-LOD foliage, spline road network, editor tools, and Undo/Redo stack.
+ * Owns the Three.js WebGL2 renderer, HDR selective bloom post-processing, CSM shadows,
+ * CDLOD terrain, dynamic water, procedural multi-LOD foliage, spline road network,
+ * roadside zoning grid, procedural skyline renderer, editor tools, and Undo/Redo stack.
  */
 export class SceneManager {
   public readonly renderer: THREE.WebGLRenderer;
@@ -67,9 +83,13 @@ export class SceneManager {
   public readonly foliage: FoliageSystem;
   public readonly roadGraph: RoadGraph;
   public readonly roadRenderer: RoadRenderer;
+  public readonly zoneGrid: ZoneGrid;
+  public readonly cityRenderer: CityRenderer;
+  public readonly postProcessing: PostProcessingPipeline;
   public readonly commandStack: CommandStack;
   public readonly editor: EditorController;
   public readonly roadTool: RoadToolController;
+  public readonly zoneTool: ZoneToolController;
 
   private readonly container: HTMLElement;
   private readonly callbacks: SceneManagerCallbacks;
@@ -88,6 +108,9 @@ export class SceneManager {
   private isTimePlaying = false;
   private timeSpeed = 1;
   private currentSeaLevel = 0;
+  private currentSeed = 'skylines-bay-01';
+  private currentInfoView: InfoViewMode = 'none';
+  private activeToolId: ToolSettings['activeTool'] = 'inspect';
   private disposed = false;
 
   constructor(
@@ -97,6 +120,7 @@ export class SceneManager {
   ) {
     this.container = container;
     this.callbacks = callbacks;
+    this.activeToolId = initialTools.activeTool;
 
     const canvas = document.createElement('canvas');
     const gl = canvas.getContext('webgl2', {
@@ -153,6 +177,15 @@ export class SceneManager {
     this.foliage = new FoliageSystem(this.scene, this.csm);
     this.roadGraph = new RoadGraph();
     this.roadRenderer = new RoadRenderer(this.scene, this.renderer, this.csm);
+    this.zoneGrid = new ZoneGrid();
+    this.cityRenderer = new CityRenderer(this.scene, this.renderer, this.csm);
+    this.postProcessing = new PostProcessingPipeline(
+      this.renderer,
+      this.scene,
+      this.camera,
+      width,
+      height,
+    );
 
     this.commandStack = new CommandStack(50);
     this.unsubHistory = this.commandStack.subscribe((snap) => {
@@ -170,12 +203,12 @@ export class SceneManager {
       {
         onHoverChange: callbacks.onHoverChange,
         onTerrainStrokeCommitted: (rect, patch) => {
-          // Rebuild roads to conform smoothly whenever terrain under ground roads is sculpted
           this.roadRenderer.rebuildFromGraph(
             this.roadGraph,
             this.terrain.getHeightfield(),
             this.currentSeaLevel,
           );
+          this.rebuildZonesAndCity(false, false);
           callbacks.onTerrainStrokeCommitted?.(rect, patch);
         },
         onWaterSourcesChanged: callbacks.onWaterSourcesChanged,
@@ -195,12 +228,30 @@ export class SceneManager {
       initialTools,
       {
         onRoadDraftChange: callbacks.onRoadDraftChange,
-        onRoadGraphChanged: callbacks.onRoadGraphChanged,
+        onRoadGraphChanged: (nodes, segs) => {
+          this.rebuildZonesAndCity(false, false);
+          callbacks.onRoadGraphChanged?.(nodes, segs);
+        },
         onTerrainGraded: callbacks.onTerrainStrokeCommitted,
         onTreeCountChanged: callbacks.onTreeCountChanged,
       },
     );
     this.roadTool.attach(this.renderer.domElement);
+
+    this.zoneTool = new ZoneToolController(
+      this.scene,
+      this.camera,
+      this.terrain,
+      this.zoneGrid,
+      this.commandStack,
+      initialTools,
+      {
+        onZonesMutated: (animateRise) => {
+          this.rebuildCityFromCurrentZones(animateRise, true);
+        },
+      },
+    );
+    this.zoneTool.attach(this.renderer.domElement);
 
     this.syncAtmosphere(this.timeOfDayHours);
 
@@ -224,15 +275,18 @@ export class SceneManager {
       roadGraphSnapshot?: SerializedRoadGraph | null;
       preserveRoads?: boolean;
       generateHighwayConnections?: boolean;
+      restoredZones?: SerializedZoneAssignments | null;
     },
   ): void {
     this.currentSeaLevel = data.seaLevel;
+    this.currentSeed = options.seed;
     this.terrain.applyGeneratedMap(data);
     this.water.applyGeneratedMap(data);
     this.editor.setSeaLevel(data.seaLevel);
     this.editor.setWaterSources(data.waterSources);
     this.roadTool.setSeaLevel(data.seaLevel);
     this.roadTool.cancelDraft();
+    this.zoneTool.setSeaLevel(data.seaLevel);
 
     const hf = this.terrain.getHeightfield();
     this.cameraRig.setHeightSampler((x, z) => Math.max(hf.sampleHeight(x, z), data.seaLevel));
@@ -255,7 +309,6 @@ export class SceneManager {
       this.commandStack.clear();
     }
 
-    // Build, restore, or preserve the RoadGraph
     if (options.roadGraphSnapshot) {
       this.roadGraph.deserialize(options.roadGraphSnapshot);
     } else if (!options.preserveRoads) {
@@ -268,7 +321,6 @@ export class SceneManager {
           data.seaLevel,
           options.preset,
         );
-        // Clear trees overlapping the freshly generated regional highway corridor
         for (const seg of this.roadGraph.getAllSegments()) {
           clearTreesAlongRoad(
             this.foliage,
@@ -279,14 +331,151 @@ export class SceneManager {
       } else {
         this.roadGraph.clear();
       }
+      this.zoneGrid.clear();
     }
 
     this.roadRenderer.rebuildFromGraph(this.roadGraph, hf, data.seaLevel);
+    this.rebuildZonesAndCity(false, false, options.restoredZones ?? null);
+
     this.callbacks.onTreeCountChanged?.(this.foliage.getTreeCount());
     this.callbacks.onRoadGraphChanged?.(
       this.roadGraph.getNodeCount(),
       this.roadGraph.getSegmentCount(),
     );
+  }
+
+  /**
+   * One-click Showcase Downtown Generator (wrapped in atomic Undo/Redo):
+   * Lays out a scenic waterfront/valley road grid, projects zoning districts, clears overlapping
+   * trees, raises a varied procedural skyline, and glides the camera to frame the downtown view!
+   */
+  public growShowcaseCity(): { buildingCount: number; estimatedPopulation: number } {
+    this.roadTool.cancelDraft();
+    const hf = this.terrain.getHeightfield();
+    const water = this.terrain.getWaterData();
+
+    const beforeRoads = this.roadGraph.serialize();
+    const beforeZones = this.zoneGrid.serializeAssignments();
+
+    const result = generateShowcaseCity(
+      this.roadGraph,
+      this.zoneGrid,
+      hf,
+      water.data,
+      water.resolution,
+      this.currentSeaLevel,
+    );
+
+    const afterRoads = this.roadGraph.serialize();
+    const afterZones = this.zoneGrid.serializeAssignments();
+
+    // Clear trees under newly built roads & buildings
+    const clearedTrees: TreeRecord[] = [];
+    for (const seg of this.roadGraph.getAllSegments()) {
+      clearedTrees.push(
+        ...clearTreesAlongRoad(
+          this.foliage,
+          this.roadGraph.getSegmentBezier(seg),
+          ROAD_TYPES[seg.roadTypeId].totalWidth,
+        ),
+      );
+    }
+
+    const lots = packZoneLots(
+      this.zoneGrid,
+      hf,
+      water.data,
+      water.resolution,
+      this.currentSeed,
+    );
+    for (const lot of lots) {
+      const clearRad = Math.hypot(lot.widthMeters, lot.depthMeters) * 0.52;
+      clearedTrees.push(...this.foliage.eraseTreesInCircle(lot.x, lot.z, clearRad));
+    }
+
+    this.roadRenderer.rebuildFromGraph(this.roadGraph, hf, this.currentSeaLevel);
+    const built = this.cityRenderer.rebuildCity(lots, this.currentSeed, true);
+    this.cityRenderer.rebuildZoneOverlay(
+      this.zoneGrid,
+      hf,
+      this.currentSeaLevel,
+      this.shouldShowZoneOverlay(),
+    );
+
+    this.callbacks.onTreeCountChanged?.(this.foliage.getTreeCount());
+    this.callbacks.onRoadGraphChanged?.(
+      this.roadGraph.getNodeCount(),
+      this.roadGraph.getSegmentCount(),
+    );
+    this.emitCityMetrics();
+
+    // Smoothly frame the freshly grown skyline
+    this.cameraRig.focusOn(result.centerX, result.centerZ, 820);
+
+    const clearedIds = new Set(clearedTrees.map((t) => t.id));
+    const applyCitySnap = (
+      roadsSnap: SerializedRoadGraph,
+      zonesSnap: SerializedZoneAssignments,
+      restoreTrees: boolean,
+      animate: boolean,
+    ) => {
+      const curHf = this.terrain.getHeightfield();
+      const curWater = this.terrain.getWaterData();
+      if (clearedTrees.length > 0) {
+        if (restoreTrees) this.foliage.addTrees(clearedTrees);
+        else this.foliage.removeTreesByIds(clearedIds);
+        this.callbacks.onTreeCountChanged?.(this.foliage.getTreeCount());
+      }
+      this.roadGraph.deserialize(roadsSnap);
+      this.roadRenderer.rebuildFromGraph(this.roadGraph, curHf, this.currentSeaLevel);
+      this.zoneGrid.rebuildFromRoadGraph(
+        this.roadGraph,
+        curHf,
+        curWater.data,
+        curWater.resolution,
+        this.currentSeaLevel,
+        zonesSnap,
+      );
+      this.rebuildCityFromCurrentZones(animate, false);
+      this.callbacks.onRoadGraphChanged?.(
+        this.roadGraph.getNodeCount(),
+        this.roadGraph.getSegmentCount(),
+      );
+    };
+
+    this.commandStack.record({
+      label: `Grow Showcase City (${built.buildingCount} bldgs)`,
+      execute: () => applyCitySnap(afterRoads, afterZones, false, true),
+      undo: () => applyCitySnap(beforeRoads, beforeZones, true, false),
+    });
+
+    return built;
+  }
+
+  public clearZonesAndBuildings(): void {
+    const prevZones = this.zoneGrid.serializeAssignments();
+    if (prevZones.entries.length === 0) return;
+
+    const emptyZones: SerializedZoneAssignments = { entries: [] };
+    const applyZones = (snap: SerializedZoneAssignments) => {
+      const hf = this.terrain.getHeightfield();
+      const water = this.terrain.getWaterData();
+      this.zoneGrid.rebuildFromRoadGraph(
+        this.roadGraph,
+        hf,
+        water.data,
+        water.resolution,
+        this.currentSeaLevel,
+        snap,
+      );
+      this.rebuildCityFromCurrentZones(false, false);
+    };
+
+    this.commandStack.execute({
+      label: 'Clear All Zones & Buildings',
+      execute: () => applyZones(emptyZones),
+      undo: () => applyZones(prevZones),
+    });
   }
 
   public applyWaterData(waterData: Float32Array, waterResolution: number, seaLevel: number): void {
@@ -295,6 +484,7 @@ export class SceneManager {
     this.water.applyWaterData(waterData, waterResolution, seaLevel);
     this.editor.setSeaLevel(seaLevel);
     this.roadTool.setSeaLevel(seaLevel);
+    this.zoneTool.setSeaLevel(seaLevel);
   }
 
   public getHeightfieldSnapshot(): { heights: Float32Array; resolution: number } {
@@ -316,7 +506,7 @@ export class SceneManager {
 
     return {
       manifest: {
-        version: 2,
+        version: 3,
         name: meta.name,
         seed: meta.seed,
         preset: meta.preset,
@@ -336,12 +526,20 @@ export class SceneManager {
       waterData: water.data,
       packedTrees,
       roadGraph: this.roadGraph.serialize(),
+      zones: this.zoneGrid.serializeAssignments(),
     };
   }
 
   public setToolSettings(settings: ToolSettings): void {
+    this.activeToolId = settings.activeTool;
     this.editor.setSettings(settings);
     this.roadTool.setSettings(settings);
+    this.zoneTool.setSettings(settings);
+    this.cityRenderer.setZoneOverlayVisible(this.shouldShowZoneOverlay());
+  }
+
+  public setBloomEnabled(enabled: boolean): void {
+    this.postProcessing.setEnabled(enabled);
   }
 
   public cancelRoadChain(): boolean {
@@ -373,8 +571,11 @@ export class SceneManager {
   }
 
   public setInfoView(mode: InfoViewMode): void {
+    this.currentInfoView = mode;
     this.terrain.setInfoView(mode);
     this.water.setInfoView(mode);
+    this.cityRenderer.setInfoView(mode);
+    this.cityRenderer.setZoneOverlayVisible(this.shouldShowZoneOverlay());
   }
 
   public setShowContours(show: boolean): void {
@@ -398,21 +599,93 @@ export class SceneManager {
     this.cameraRig.reset();
   }
 
+  private shouldShowZoneOverlay(): boolean {
+    return this.activeToolId === 'zone' || this.currentInfoView === 'zoning';
+  }
+
+  private rebuildZonesAndCity(
+    animateRise: boolean,
+    clearTrees: boolean,
+    restoredZones?: SerializedZoneAssignments | null,
+  ): void {
+    const hf = this.terrain.getHeightfield();
+    const water = this.terrain.getWaterData();
+    this.zoneGrid.rebuildFromRoadGraph(
+      this.roadGraph,
+      hf,
+      water.data,
+      water.resolution,
+      this.currentSeaLevel,
+      restoredZones,
+    );
+    this.rebuildCityFromCurrentZones(animateRise, clearTrees);
+  }
+
+  private rebuildCityFromCurrentZones(animateRise: boolean, clearTrees: boolean): void {
+    const hf = this.terrain.getHeightfield();
+    const water = this.terrain.getWaterData();
+    const lots = packZoneLots(
+      this.zoneGrid,
+      hf,
+      water.data,
+      water.resolution,
+      this.currentSeed,
+    );
+
+    if (clearTrees && lots.length > 0) {
+      let removed = 0;
+      for (const lot of lots) {
+        const clearRad = Math.hypot(lot.widthMeters, lot.depthMeters) * 0.5;
+        removed += this.foliage.eraseTreesInCircle(lot.x, lot.z, clearRad).length;
+      }
+      if (removed > 0) {
+        this.callbacks.onTreeCountChanged?.(this.foliage.getTreeCount());
+      }
+    }
+
+    this.cityRenderer.rebuildCity(lots, this.currentSeed, animateRise);
+    this.cityRenderer.rebuildZoneOverlay(
+      this.zoneGrid,
+      hf,
+      this.currentSeaLevel,
+      this.shouldShowZoneOverlay(),
+    );
+    this.emitCityMetrics();
+  }
+
+  private getCityMetrics(): CityMetrics {
+    return {
+      buildingCount: this.cityRenderer.getBuildingCount(),
+      estimatedPopulation: this.cityRenderer.getEstimatedPopulation(),
+      zonedCells: this.zoneGrid.getZonedCellCount(),
+      totalZoneCells: this.zoneGrid.getCellCount(),
+    };
+  }
+
+  private emitCityMetrics(): void {
+    this.callbacks.onCityMetricsChanged?.(this.getCityMetrics());
+  }
+
   private syncAtmosphere(hours: number): void {
     this.timeOfDayHours = ((hours % 24) + 24) % 24;
     const state = this.atmosphere.setTimeOfDay(this.timeOfDayHours);
     this.csm.syncAtmosphere(state);
     this.water.syncAtmosphere(state, this.atmosphere.fog.density);
     this.roadRenderer.setNightFactor(state.nightFactor);
+    this.cityRenderer.setNightFactor(state.nightFactor);
+    this.postProcessing.setNightFactor(state.nightFactor);
   }
 
   private handleResize(): void {
     if (this.disposed) return;
     const width = Math.max(this.container.clientWidth, 1);
     const height = Math.max(this.container.clientHeight, 1);
+    const pr = Math.min(window.devicePixelRatio || 1, 2);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(pr);
     this.renderer.setSize(width, height, false);
+    this.postProcessing.setSize(width, height, pr);
   }
 
   private startLoop(): void {
@@ -437,9 +710,10 @@ export class SceneManager {
       this.csm.update(this.camera);
       this.terrain.update(this.camera);
       this.foliage.update(this.camera, this.elapsedSec);
+      this.cityRenderer.update(deltaSec);
       this.water.update(this.elapsedSec);
 
-      this.renderer.render(this.scene, this.camera);
+      this.postProcessing.render(this.renderer, this.scene, this.camera);
 
       this.frameCounter += 1;
       this.telemetryAccumMs += rawDeltaMs;
@@ -462,6 +736,7 @@ export class SceneManager {
           this.foliage.getVisibleTreeCount(),
           this.roadGraph.getNodeCount(),
           this.roadGraph.getSegmentCount(),
+          this.getCityMetrics(),
         );
         if (this.isTimePlaying) {
           this.callbacks.onTimeOfDayChange?.(this.timeOfDayHours);
@@ -499,9 +774,12 @@ export class SceneManager {
 
     this.unsubHistory();
     this.resizeObserver.disconnect();
+    this.zoneTool.dispose(this.scene);
     this.roadTool.dispose();
     this.editor.dispose(this.scene);
     this.cameraRig.detach();
+    this.postProcessing.dispose();
+    this.cityRenderer.dispose(this.scene);
     this.roadRenderer.dispose(this.scene);
     this.foliage.dispose(this.scene);
     this.water.dispose(this.scene);

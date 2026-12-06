@@ -16,6 +16,8 @@ interface HudOverlayProps {
   onLoadLocalMap: () => void;
   onExportCsMap: () => void;
   onImportCsMap: (file: File) => void;
+  onGrowShowcaseCity: () => void;
+  onClearCity: () => void;
   onUndo: () => void;
   onRedo: () => void;
 }
@@ -37,6 +39,8 @@ export function HudOverlay({
   onLoadLocalMap,
   onExportCsMap,
   onImportCsMap,
+  onGrowShowcaseCity,
+  onClearCity,
   onUndo,
   onRedo,
 }: HudOverlayProps) {
@@ -50,6 +54,7 @@ export function HudOverlay({
   const showContours = useAppStore((s) => s.showContours);
   const showTileGrid = useAppStore((s) => s.showTileGrid);
   const showTrees = useAppStore((s) => s.showTrees);
+  const bloomEnabled = useAppStore((s) => s.bloomEnabled);
   const isGenerating = useAppStore((s) => s.isGenerating);
   const generationProgress = useAppStore((s) => s.generationProgress);
   const worker = useAppStore((s) => s.workerStatus);
@@ -62,6 +67,7 @@ export function HudOverlay({
   const toggleContours = useAppStore((s) => s.toggleContours);
   const toggleTileGrid = useAppStore((s) => s.toggleTileGrid);
   const toggleTrees = useAppStore((s) => s.toggleTrees);
+  const toggleBloom = useAppStore((s) => s.toggleBloom);
   const toggleHudHidden = useAppStore((s) => s.toggleHudHidden);
 
   if (hudHidden) {
@@ -90,7 +96,7 @@ export function HudOverlay({
           <div className="glass-panel brand-card">
             <div className="brand-title-row">
               <span className="brand-title">CITY PLANNER</span>
-              <span className="phase-pill">PHASE 3 · ROAD NETWORK</span>
+              <span className="phase-pill">PHASE 4 · SKYLINE SHOWCASE</span>
             </div>
             <div className="brand-meta">
               <span>
@@ -127,6 +133,8 @@ export function HudOverlay({
             onLoadLocalMap={onLoadLocalMap}
             onExportCsMap={onExportCsMap}
             onImportCsMap={onImportCsMap}
+            onGrowShowcaseCity={onGrowShowcaseCity}
+            onClearCity={onClearCity}
           />
         </div>
 
@@ -235,6 +243,13 @@ export function HudOverlay({
               >
                 5×5 Tiles
               </button>
+              <button
+                type="button"
+                className={`dock-btn ${bloomEnabled ? 'active' : ''}`}
+                onClick={toggleBloom}
+              >
+                HDR Bloom
+              </button>
               <button type="button" className="dock-btn" onClick={onResetCamera}>
                 Reset <span className="kbd-badge">Home</span>
               </button>
@@ -253,7 +268,7 @@ export function HudOverlay({
         </div>
 
         <div className="controls-hint">
-          <span>1–7: Tools</span>
+          <span>1–8: Tools</span>
           <span>·</span>
           <span>PgUp/PgDn: Road Elev</span>
           <span>·</span>

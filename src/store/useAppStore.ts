@@ -10,6 +10,7 @@ import type {
 } from '../core/types';
 import type { BiomeId, InfoViewMode, MapPresetId, MapStats } from '../map/types';
 import type { RoadTypeId } from '../network/roadTypes';
+import type { CityMetrics } from '../render/sceneManager';
 import type {
   EditorToolId,
   HoverTelemetry,
@@ -18,7 +19,9 @@ import type {
   RoadDrawMode,
   TerraformBrushId,
   ToolSettings,
+  ZonePaintMode,
 } from '../tools/types';
+import type { ZoneTypeId } from '../zoning/zoneTypes';
 
 export type TimeSpeed = 1 | 2 | 4;
 
@@ -33,8 +36,9 @@ interface AppState {
   showContours: boolean;
   showTileGrid: boolean;
   showTrees: boolean;
+  bloomEnabled: boolean;
 
-  // Phase 2 & 3 Editor Tools, Roads & Undo/Redo
+  // Phase 2, 3 & 4 Editor Tools, Roads, Zoning & Skyline
   toolSettings: ToolSettings;
   hoverTelemetry: HoverTelemetry;
   roadDraft: RoadDraftTelemetry;
@@ -44,6 +48,7 @@ interface AppState {
   visibleTrees: number;
   roadNodeCount: number;
   roadSegmentCount: number;
+  cityMetrics: CityMetrics;
   hasLocalSave: boolean;
   lastSavedAt: string | null;
 
@@ -78,6 +83,7 @@ interface AppState {
   toggleContours: () => void;
   toggleTileGrid: () => void;
   toggleTrees: () => void;
+  toggleBloom: () => void;
 
   setActiveTool: (tool: EditorToolId) => void;
   setTerraformBrush: (brush: TerraformBrushId) => void;
@@ -94,12 +100,15 @@ interface AppState {
   setRoadElevationOffset: (offset: number) => void;
   stepRoadElevation: (delta: number) => void;
   toggleRoadSnapping: () => void;
+  setZoneTypeId: (zoneType: ZoneTypeId) => void;
+  setZonePaintMode: (mode: ZonePaintMode) => void;
   setHoverTelemetry: (hover: HoverTelemetry) => void;
   setRoadDraft: (draft: RoadDraftTelemetry) => void;
   setHistory: (snapshot: CommandStackSnapshot) => void;
   setWaterSourceCount: (count: number) => void;
   setTreeCount: (count: number) => void;
   setRoadCounts: (nodes: number, segments: number) => void;
+  setCityMetrics: (metrics: CityMetrics) => void;
   setLocalSaveInfo: (hasSave: boolean, savedAt: string | null) => void;
 
   setGenerationState: (
@@ -125,6 +134,7 @@ interface AppState {
     visibleTrees: number,
     roadNodeCount: number,
     roadSegmentCount: number,
+    cityMetrics: CityMetrics,
   ) => void;
   setWorkerStatus: (patch: Partial<WorkerStatus>) => void;
 }
@@ -144,6 +154,8 @@ export const INITIAL_TOOL_SETTINGS: ToolSettings = {
   roadDrawMode: 'straight',
   roadElevationOffset: 0,
   roadSnapping: true,
+  zoneTypeId: 'office',
+  zonePaintMode: 'fill',
 };
 
 export const useAppStore = create<AppState>()((set) => ({
@@ -156,6 +168,7 @@ export const useAppStore = create<AppState>()((set) => ({
   showContours: false,
   showTileGrid: true,
   showTrees: true,
+  bloomEnabled: true,
 
   toolSettings: { ...INITIAL_TOOL_SETTINGS },
   hoverTelemetry: {
@@ -190,6 +203,12 @@ export const useAppStore = create<AppState>()((set) => ({
   visibleTrees: 0,
   roadNodeCount: 0,
   roadSegmentCount: 0,
+  cityMetrics: {
+    buildingCount: 0,
+    estimatedPopulation: 0,
+    zonedCells: 0,
+    totalZoneCells: 0,
+  },
   hasLocalSave: false,
   lastSavedAt: null,
 
@@ -253,6 +272,7 @@ export const useAppStore = create<AppState>()((set) => ({
   toggleContours: () => set((s) => ({ showContours: !s.showContours })),
   toggleTileGrid: () => set((s) => ({ showTileGrid: !s.showTileGrid })),
   toggleTrees: () => set((s) => ({ showTrees: !s.showTrees })),
+  toggleBloom: () => set((s) => ({ bloomEnabled: !s.bloomEnabled })),
 
   setActiveTool: (activeTool) =>
     set((s) => ({
@@ -326,12 +346,17 @@ export const useAppStore = create<AppState>()((set) => ({
     set((s) => ({
       toolSettings: { ...s.toolSettings, roadSnapping: !s.toolSettings.roadSnapping },
     })),
+  setZoneTypeId: (zoneTypeId) =>
+    set((s) => ({ toolSettings: { ...s.toolSettings, zoneTypeId } })),
+  setZonePaintMode: (zonePaintMode) =>
+    set((s) => ({ toolSettings: { ...s.toolSettings, zonePaintMode } })),
   setHoverTelemetry: (hoverTelemetry) => set({ hoverTelemetry }),
   setRoadDraft: (roadDraft) => set({ roadDraft }),
   setHistory: (history) => set({ history }),
   setWaterSourceCount: (waterSourceCount) => set({ waterSourceCount }),
   setTreeCount: (treeCount) => set({ treeCount }),
   setRoadCounts: (roadNodeCount, roadSegmentCount) => set({ roadNodeCount, roadSegmentCount }),
+  setCityMetrics: (cityMetrics) => set({ cityMetrics }),
   setLocalSaveInfo: (hasLocalSave, lastSavedAt) => set({ hasLocalSave, lastSavedAt }),
 
   setGenerationState: (isGenerating, progress = null, notice) =>
@@ -358,6 +383,7 @@ export const useAppStore = create<AppState>()((set) => ({
     visibleTrees,
     roadNodeCount,
     roadSegmentCount,
+    cityMetrics,
   ) =>
     set({
       renderStats,
@@ -367,6 +393,7 @@ export const useAppStore = create<AppState>()((set) => ({
       visibleTrees,
       roadNodeCount,
       roadSegmentCount,
+      cityMetrics,
     }),
   setWorkerStatus: (patch) =>
     set((state) => ({

@@ -33,7 +33,7 @@ describe('.csmap gzipped bundle serialization', () => {
 
     const bytes = await serializeCsMap({
       manifest: {
-        version: 2,
+        version: 3,
         name: 'Emerald Harbor',
         seed: 'emerald-01',
         preset: 'coastal-bay',
@@ -53,6 +53,12 @@ describe('.csmap gzipped bundle serialization', () => {
       waterData,
       packedTrees,
       roadGraph: roadGraph.serialize(),
+      zones: {
+        entries: [
+          [16, 24, 'office'],
+          [-32, 48, 'res-low'],
+        ],
+      },
     });
 
     const decoded = await deserializeCsMap(bytes);
@@ -83,5 +89,8 @@ describe('.csmap gzipped bundle serialization', () => {
     expect(decoded.roadGraph!.segments).toHaveLength(1);
     expect(decoded.roadGraph!.segments[0]!.roadTypeId).toBe('highway-3');
     expect(decoded.roadGraph!.segments[0]!.mode).toBe('bridge');
+    expect(decoded.zones).not.toBeNull();
+    expect(decoded.zones!.entries).toHaveLength(2);
+    expect(decoded.zones!.entries[0]![2]).toBe('office');
   });
 });

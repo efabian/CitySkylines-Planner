@@ -1,6 +1,7 @@
 import type { TreeSpeciesId } from '../buildings/foliageSystem';
 import type { RoadElevationMode, RoadTypeId } from '../network/roadTypes';
 import type { SnapKind } from '../network/snapping';
+import type { ZoneTypeId } from '../zoning/zoneTypes';
 
 export type EditorToolId =
   | 'inspect'
@@ -9,11 +10,13 @@ export type EditorToolId =
   | 'resource'
   | 'foliage'
   | 'roads'
-  | 'bulldoze';
+  | 'bulldoze'
+  | 'zone';
 
 export type TerraformBrushId = 'raise' | 'lower' | 'level' | 'smooth' | 'slope';
 export type ResourceBrushId = 'fertile' | 'forest' | 'ore' | 'oil';
 export type RoadDrawMode = 'straight' | 'curve' | 'freeform' | 'upgrade';
+export type ZonePaintMode = 'brush' | 'fill';
 
 export interface ToolSettings {
   activeTool: EditorToolId;
@@ -30,6 +33,8 @@ export interface ToolSettings {
   roadDrawMode: RoadDrawMode;
   roadElevationOffset: number; // meters [-12..+24] in 3m increments
   roadSnapping: boolean;
+  zoneTypeId: ZoneTypeId;
+  zonePaintMode: ZonePaintMode;
 }
 
 export interface HoverTelemetry {

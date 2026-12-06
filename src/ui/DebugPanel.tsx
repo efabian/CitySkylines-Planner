@@ -10,6 +10,7 @@ export function DebugPanel() {
   const visibleTrees = useAppStore((s) => s.visibleTrees);
   const roadNodeCount = useAppStore((s) => s.roadNodeCount);
   const roadSegmentCount = useAppStore((s) => s.roadSegmentCount);
+  const cityMetrics = useAppStore((s) => s.cityMetrics);
   const worker = useAppStore((s) => s.workerStatus);
   const mapStats = useAppStore((s) => s.mapStats);
 
@@ -57,6 +58,12 @@ export function DebugPanel() {
           <span className="debug-label">Roads (Seg/Nod)</span>
           <span className="debug-value">
             {roadSegmentCount} / {roadNodeCount}
+          </span>
+        </div>
+        <div className="debug-row">
+          <span className="debug-label">Buildings / Pop</span>
+          <span className="debug-value">
+            {cityMetrics.buildingCount} · {cityMetrics.estimatedPopulation.toLocaleString()}
           </span>
         </div>
         <div className="debug-row">

@@ -12,6 +12,8 @@ interface MapEditorPanelProps {
   onLoadLocalMap: () => void;
   onExportCsMap: () => void;
   onImportCsMap: (file: File) => void;
+  onGrowShowcaseCity: () => void;
+  onClearCity: () => void;
 }
 
 const INFO_VIEWS: ReadonlyArray<{ id: InfoViewMode; label: string }> = [
@@ -21,6 +23,7 @@ const INFO_VIEWS: ReadonlyArray<{ id: InfoViewMode; label: string }> = [
   { id: 'resources', label: 'Resources' },
   { id: 'water-flow', label: 'Water Flow' },
   { id: 'slope', label: 'Buildable' },
+  { id: 'zoning', label: 'Zoning' },
 ];
 
 const RANDOM_SEEDS = [
@@ -41,6 +44,8 @@ export function MapEditorPanel({
   onLoadLocalMap,
   onExportCsMap,
   onImportCsMap,
+  onGrowShowcaseCity,
+  onClearCity,
 }: MapEditorPanelProps) {
   const pngInputRef = useRef<HTMLInputElement | null>(null);
   const csmapInputRef = useRef<HTMLInputElement | null>(null);
@@ -56,6 +61,7 @@ export function MapEditorPanel({
   const mapStats = useAppStore((s) => s.mapStats);
   const mapNotice = useAppStore((s) => s.mapNotice);
   const hasLocalSave = useAppStore((s) => s.hasLocalSave);
+  const cityMetrics = useAppStore((s) => s.cityMetrics);
 
   const setWorldSeed = useAppStore((s) => s.setWorldSeed);
   const setMapPreset = useAppStore((s) => s.setMapPreset);
@@ -192,6 +198,36 @@ export function MapEditorPanel({
 
       <div className="debug-divider" />
 
+      {/* Skyline Showcase Quick Actions */}
+      <div className="panel-section">
+        <span className="section-label">Skyline Showcase</span>
+        <button
+          type="button"
+          className="showcase-action-btn"
+          disabled={isGenerating}
+          onClick={onGrowShowcaseCity}
+        >
+          Grow Showcase City
+        </button>
+        {cityMetrics.buildingCount > 0 && (
+          <div className="city-summary-row">
+            <span>
+              <strong>{cityMetrics.buildingCount}</strong> bldgs ·{' '}
+              <strong>{cityMetrics.estimatedPopulation.toLocaleString()}</strong> pop
+            </span>
+            <button
+              type="button"
+              className="preset-chip"
+              onClick={onClearCity}
+            >
+              Clear
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="debug-divider" />
+
       {/* Info Views */}
       <div className="panel-section">
         <span className="section-label">Info Views</span>
@@ -234,6 +270,22 @@ export function MapEditorPanel({
             </span>
             <span className="legend-chip">
               <i style={{ background: '#db3d3d' }} /> Cliff
+            </span>
+          </div>
+        )}
+        {infoViewMode === 'zoning' && (
+          <div className="legend-row">
+            <span className="legend-chip">
+              <i style={{ background: '#4ade80' }} /> Res
+            </span>
+            <span className="legend-chip">
+              <i style={{ background: '#2563eb' }} /> Com
+            </span>
+            <span className="legend-chip">
+              <i style={{ background: '#06b6d4' }} /> Office
+            </span>
+            <span className="legend-chip">
+              <i style={{ background: '#f59e0b' }} /> Ind
             </span>
           </div>
         )}

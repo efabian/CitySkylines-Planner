@@ -30,6 +30,7 @@ export function App() {
   const showContours = useAppStore((s) => s.showContours);
   const showTileGrid = useAppStore((s) => s.showTileGrid);
   const showTrees = useAppStore((s) => s.showTrees);
+  const bloomEnabled = useAppStore((s) => s.bloomEnabled);
   const toolSettings = useAppStore((s) => s.toolSettings);
   const contextError = useAppStore((s) => s.contextError);
 
@@ -51,6 +52,7 @@ export function App() {
   const setWaterSourceCount = useAppStore((s) => s.setWaterSourceCount);
   const setTreeCount = useAppStore((s) => s.setTreeCount);
   const setRoadCounts = useAppStore((s) => s.setRoadCounts);
+  const setCityMetrics = useAppStore((s) => s.setCityMetrics);
   const setLocalSaveInfo = useAppStore((s) => s.setLocalSaveInfo);
   const setActiveTool = useAppStore((s) => s.setActiveTool);
   const setBrushRadius = useAppStore((s) => s.setBrushRadius);
@@ -307,6 +309,7 @@ export function App() {
           seed: m.seed,
           packedTrees: decoded.packedTrees,
           roadGraphSnapshot: decoded.roadGraph,
+          restoredZones: decoded.zones,
         });
         manager.setBiome(m.biome);
 
@@ -457,6 +460,7 @@ export function App() {
           visibleTrees,
           roadNodeCount,
           roadSegmentCount,
+          cityMetrics,
         ) =>
           updateTelemetry(
             stats,
@@ -466,6 +470,7 @@ export function App() {
             visibleTrees,
             roadNodeCount,
             roadSegmentCount,
+            cityMetrics,
           ),
         onTimeOfDayChange: (hours) => setTimeOfDayHours(hours),
         onContextError: (msg) => setContextError(msg || null),
@@ -476,6 +481,7 @@ export function App() {
         onWaterSourcesChanged: handleWaterSourcesChanged,
         onTreeCountChanged: (count) => setTreeCount(count),
         onRoadGraphChanged: (nodes, segs) => setRoadCounts(nodes, segs),
+        onCityMetricsChanged: (metrics) => setCityMetrics(metrics),
       });
       sceneRef.current = manager;
     } catch (err) {
@@ -489,6 +495,7 @@ export function App() {
   }, [
     handleTerrainStrokeCommitted,
     handleWaterSourcesChanged,
+    setCityMetrics,
     setContextError,
     setHistory,
     setHoverTelemetry,
@@ -590,6 +597,10 @@ export function App() {
   }, [showTrees]);
 
   useEffect(() => {
+    sceneRef.current?.setBloomEnabled(bloomEnabled);
+  }, [bloomEnabled]);
+
+  useEffect(() => {
     sceneRef.current?.setToolSettings(toolSettings);
   }, [toolSettings]);
 
@@ -639,6 +650,8 @@ export function App() {
         setActiveTool('roads');
       } else if (event.code === 'Digit7') {
         setActiveTool('bulldoze');
+      } else if (event.code === 'Digit8') {
+        setActiveTool('zone');
       } else if (event.code === 'PageUp') {
         event.preventDefault();
         stepRoadElevation(3);
@@ -675,6 +688,19 @@ export function App() {
     sceneRef.current?.redo();
   }, []);
 
+  const handleGrowShowcaseCity = useCallback(() => {
+    const manager = sceneRef.current;
+    if (!manager) return;
+    const res = manager.growShowcaseCity();
+    setMapNotice(
+      `Grew ${res.buildingCount} buildings (~${res.estimatedPopulation.toLocaleString()} pop) — try Dusk or Night!`,
+    );
+  }, [setMapNotice]);
+
+  const handleClearCity = useCallback(() => {
+    sceneRef.current?.clearZonesAndBuildings();
+  }, []);
+
   return (
     <main className="app-shell">
       <div ref={viewportRef} className="viewport-canvas-host" />
@@ -697,6 +723,8 @@ export function App() {
           onLoadLocalMap={handleLoadLocalMap}
           onExportCsMap={handleExportCsMap}
           onImportCsMap={handleImportCsMap}
+          onGrowShowcaseCity={handleGrowShowcaseCity}
+          onClearCity={handleClearCity}
           onUndo={handleUndo}
           onRedo={handleRedo}
         />

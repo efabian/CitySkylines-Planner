@@ -1,6 +1,13 @@
 export type MapPresetId = 'coastal-bay' | 'alpine-valley' | 'archipelago' | 'twin-rivers';
 export type BiomeId = 'temperate' | 'boreal' | 'tropical' | 'desert';
-export type InfoViewMode = 'none' | 'contours' | 'elevation' | 'resources' | 'water-flow' | 'slope';
+export type InfoViewMode =
+  | 'none'
+  | 'contours'
+  | 'elevation'
+  | 'resources'
+  | 'water-flow'
+  | 'slope'
+  | 'zoning';
 
 export interface MapPresetInfo {
   id: MapPresetId;

@@ -7,6 +7,7 @@ import type {
   RoadDrawMode,
   TerraformBrushId,
 } from '../tools/types';
+import { PAINTABLE_ZONE_LIST } from '../zoning/zoneTypes';
 
 interface EditorToolbarProps {
   onUndo: () => void;
@@ -20,6 +21,7 @@ const TOOLS: ReadonlyArray<{ id: EditorToolId; label: string; keyHint: string }>
   { id: 'resource', label: 'Resources', keyHint: '4' },
   { id: 'foliage', label: 'Trees', keyHint: '5' },
   { id: 'roads', label: 'Roads', keyHint: '6' },
+  { id: 'zone', label: 'Zone', keyHint: '8' },
   { id: 'bulldoze', label: 'Bulldoze', keyHint: '7' },
 ];
 
@@ -74,6 +76,8 @@ export function EditorToolbar({ onUndo, onRedo }: EditorToolbarProps) {
   const stepRoadElevation = useAppStore((s) => s.stepRoadElevation);
   const setRoadElevationOffset = useAppStore((s) => s.setRoadElevationOffset);
   const toggleRoadSnapping = useAppStore((s) => s.toggleRoadSnapping);
+  const setZoneTypeId = useAppStore((s) => s.setZoneTypeId);
+  const setZonePaintMode = useAppStore((s) => s.setZonePaintMode);
 
   const tool = settings.activeTool;
 
@@ -358,6 +362,64 @@ export function EditorToolbar({ onUndo, onRedo }: EditorToolbarProps) {
                 >
                   Snap: {settings.roadSnapping ? 'ON' : 'OFF'}
                 </button>
+              </div>
+            </div>
+          )}
+
+          {tool === 'zone' && (
+            <div className="road-subbar-stack">
+              <div className="subbar-group">
+                {PAINTABLE_ZONE_LIST.map((z) => (
+                  <button
+                    key={z.id}
+                    type="button"
+                    className={`choice-pill compact zone-pill ${settings.zoneTypeId === z.id ? 'active' : ''}`}
+                    onClick={() => setZoneTypeId(z.id)}
+                  >
+                    <i className="zone-swatch" style={{ background: z.colorHex }} />
+                    {z.shortLabel}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className={`choice-pill compact ${settings.zoneTypeId === 'none' ? 'active-danger' : ''}`}
+                  onClick={() => setZoneTypeId('none')}
+                >
+                  De-Zone
+                </button>
+              </div>
+              <div className="subbar-group">
+                <button
+                  type="button"
+                  className={`choice-pill compact ${settings.zonePaintMode === 'fill' ? 'active' : ''}`}
+                  onClick={() => setZonePaintMode('fill')}
+                >
+                  Block Fill
+                </button>
+                <button
+                  type="button"
+                  className={`choice-pill compact ${settings.zonePaintMode === 'brush' ? 'active' : ''}`}
+                  onClick={() => setZonePaintMode('brush')}
+                >
+                  Brush
+                </button>
+                {settings.zonePaintMode === 'brush' && (
+                  <label className="inline-slider">
+                    <span>Radius {Math.min(220, settings.brushRadius)}m</span>
+                    <input
+                      type="range"
+                      min={16}
+                      max={220}
+                      step={8}
+                      value={Math.min(220, settings.brushRadius)}
+                      onChange={(e) => setBrushRadius(Number(e.target.value))}
+                      className="time-slider"
+                    />
+                  </label>
+                )}
+                <span className="subbar-hint">
+                  Paint roadside 8m cells along Streets/Avenues · Hold Alt to clear
+                </span>
               </div>
             </div>
           )}

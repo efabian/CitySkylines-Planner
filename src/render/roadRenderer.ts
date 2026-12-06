@@ -398,9 +398,11 @@ export class RoadRenderer {
   }
 
   public setNightFactor(nightFactor: number): void {
-    const r = THREE.MathUtils.lerp(0.65, 1.0, nightFactor);
-    const g = THREE.MathUtils.lerp(0.68, 0.86, nightFactor);
-    const b = THREE.MathUtils.lerp(0.72, 0.56, nightFactor);
+    const t = THREE.MathUtils.smoothstep(nightFactor, 0.05, 0.85);
+    // HDR emissive radiance (> 1.0) at night lets streetlights pick up subtle selective bloom
+    const r = THREE.MathUtils.lerp(0.65, 1.85, t);
+    const g = THREE.MathUtils.lerp(0.68, 1.48, t);
+    const b = THREE.MathUtils.lerp(0.72, 0.86, t);
     this.lampBulbMaterial.color.setRGB(r, g, b);
   }
 

@@ -43,6 +43,7 @@ const INFO_VIEW_INDEX: Record<InfoViewMode, number> = {
   resources: 3,
   'water-flow': 4,
   slope: 5,
+  zoning: 6,
 };
 
 interface TerrainChunkNode {
@@ -826,8 +827,8 @@ export class TerrainRenderer {
             resCol = mix(resCol, vec3(0.26, 0.42, 0.88), smoothstep(0.15, 0.75, res.b) * 0.88); // Ore
             resCol = mix(resCol, vec3(0.16, 0.12, 0.24), smoothstep(0.15, 0.7, res.a) * 0.90);  // Oil
             finalAlbedo = resCol;
-          } else if (uInfoViewMode == 4) {
-            // Water Flow white-out
+          } else if (uInfoViewMode == 4 || uInfoViewMode == 6) {
+            // Water Flow or Zoning white-out base
             finalAlbedo = vec3(0.84, 0.87, 0.90) * mix(0.82, 1.02, cavityAO);
           } else if (uInfoViewMode == 5) {
             // Buildable Slope overlay

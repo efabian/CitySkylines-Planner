@@ -239,7 +239,13 @@ export class EditorController {
 
   private refreshReticleVisual(): void {
     const tool = this.settings.activeTool;
-    if (!this.currentHit || tool === 'inspect' || tool === 'roads' || tool === 'bulldoze') {
+    if (
+      !this.currentHit ||
+      tool === 'inspect' ||
+      tool === 'roads' ||
+      tool === 'bulldoze' ||
+      tool === 'zone'
+    ) {
       this.reticleRing.visible = false;
       this.slopeLine.visible = false;
       return;
@@ -585,7 +591,7 @@ export class EditorController {
     // Only intercept primary left click without Shift (Shift+Left pans CameraRig)
     if (event.button !== 0 || event.shiftKey) return;
     const tool = this.settings.activeTool;
-    if (tool === 'inspect' || tool === 'roads' || tool === 'bulldoze') return;
+    if (tool === 'inspect' || tool === 'roads' || tool === 'bulldoze' || tool === 'zone') return;
 
     this.altHeld = event.altKey;
     const hit = this.updateRayHit(event.clientX, event.clientY);
