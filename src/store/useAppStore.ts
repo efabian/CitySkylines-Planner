@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { TreeSpeciesId } from '../buildings/foliageSystem';
+import type { PloppableTypeId } from '../buildings/ploppables';
 import type { CommandStackSnapshot } from '../core/commandStack';
 import { CAMERA_CONFIG, DEFAULT_SEA_LEVEL_METERS, STARTING_TILE } from '../core/constants';
 import type {
@@ -41,6 +42,7 @@ interface AppState {
   showTrees: boolean;
   showTraffic: boolean;
   bloomEnabled: boolean;
+  audioEnabled: boolean;
   simSpeed: SimSpeed;
   isFollowingVehicle: boolean;
 
@@ -93,6 +95,7 @@ interface AppState {
   toggleTrees: () => void;
   toggleTraffic: () => void;
   toggleBloom: () => void;
+  toggleAudio: () => void;
   setSimSpeed: (speed: SimSpeed) => void;
   setFollowingVehicle: (following: boolean) => void;
 
@@ -113,6 +116,8 @@ interface AppState {
   toggleRoadSnapping: () => void;
   setZoneTypeId: (zoneType: ZoneTypeId) => void;
   setZonePaintMode: (mode: ZonePaintMode) => void;
+  setPloppableTypeId: (typeId: PloppableTypeId) => void;
+  rotatePloppable: () => void;
   setHoverTelemetry: (hover: HoverTelemetry) => void;
   setRoadDraft: (draft: RoadDraftTelemetry) => void;
   setHistory: (snapshot: CommandStackSnapshot) => void;
@@ -169,6 +174,8 @@ export const INITIAL_TOOL_SETTINGS: ToolSettings = {
   roadSnapping: true,
   zoneTypeId: 'office',
   zonePaintMode: 'fill',
+  ploppableTypeId: 'central-park',
+  ploppableYawRad: 0,
 };
 
 export const useAppStore = create<AppState>()((set) => ({
@@ -183,6 +190,7 @@ export const useAppStore = create<AppState>()((set) => ({
   showTrees: true,
   showTraffic: true,
   bloomEnabled: true,
+  audioEnabled: false,
   simSpeed: 1,
   isFollowingVehicle: false,
 
@@ -224,6 +232,7 @@ export const useAppStore = create<AppState>()((set) => ({
     estimatedPopulation: 0,
     zonedCells: 0,
     totalZoneCells: 0,
+    ploppableCount: 0,
   },
   citySimMetrics: {
     rci: { residential: 78, commercial: 46, industrial: 62 },
@@ -303,6 +312,7 @@ export const useAppStore = create<AppState>()((set) => ({
   toggleTrees: () => set((s) => ({ showTrees: !s.showTrees })),
   toggleTraffic: () => set((s) => ({ showTraffic: !s.showTraffic })),
   toggleBloom: () => set((s) => ({ bloomEnabled: !s.bloomEnabled })),
+  toggleAudio: () => set((s) => ({ audioEnabled: !s.audioEnabled })),
   setSimSpeed: (simSpeed) => set({ simSpeed }),
   setFollowingVehicle: (isFollowingVehicle) => set({ isFollowingVehicle }),
 
@@ -382,6 +392,15 @@ export const useAppStore = create<AppState>()((set) => ({
     set((s) => ({ toolSettings: { ...s.toolSettings, zoneTypeId } })),
   setZonePaintMode: (zonePaintMode) =>
     set((s) => ({ toolSettings: { ...s.toolSettings, zonePaintMode } })),
+  setPloppableTypeId: (ploppableTypeId) =>
+    set((s) => ({ toolSettings: { ...s.toolSettings, ploppableTypeId } })),
+  rotatePloppable: () =>
+    set((s) => ({
+      toolSettings: {
+        ...s.toolSettings,
+        ploppableYawRad: (s.toolSettings.ploppableYawRad + Math.PI / 4) % (Math.PI * 2),
+      },
+    })),
   setHoverTelemetry: (hoverTelemetry) => set({ hoverTelemetry }),
   setRoadDraft: (roadDraft) => set({ roadDraft }),
   setHistory: (history) => set({ history }),

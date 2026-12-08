@@ -33,7 +33,7 @@ describe('.csmap gzipped bundle serialization', () => {
 
     const bytes = await serializeCsMap({
       manifest: {
-        version: 3,
+        version: 4,
         name: 'Emerald Harbor',
         seed: 'emerald-01',
         preset: 'coastal-bay',
@@ -59,6 +59,10 @@ describe('.csmap gzipped bundle serialization', () => {
           [-32, 48, 'res-low'],
         ],
       },
+      ploppables: [
+        { id: 1, typeId: 'observation-tower', x: 80, y: 20, z: -40, yaw: 0.785 },
+        { id: 2, typeId: 'wind-turbine', x: -240, y: 95, z: -500, yaw: 0 },
+      ],
     });
 
     const decoded = await deserializeCsMap(bytes);
@@ -92,5 +96,8 @@ describe('.csmap gzipped bundle serialization', () => {
     expect(decoded.zones).not.toBeNull();
     expect(decoded.zones!.entries).toHaveLength(2);
     expect(decoded.zones!.entries[0]![2]).toBe('office');
+    expect(decoded.ploppables).toHaveLength(2);
+    expect(decoded.ploppables[0]!.typeId).toBe('observation-tower');
+    expect(decoded.ploppables[1]!.typeId).toBe('wind-turbine');
   });
 });

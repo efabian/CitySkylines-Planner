@@ -1,5 +1,6 @@
 import { CELL_SIZE_METERS, MAP_SIZE_METERS, MAP_TILES_PER_SIDE } from '../core/constants';
 import { TIME_PRESETS } from '../core/types';
+import type { ShowcaseGalleryPreset } from '../map/galleryPresets';
 import type { MapPresetId } from '../map/types';
 import { useAppStore, type SimSpeed, type TimeSpeed } from '../store/useAppStore';
 import { DebugPanel } from './DebugPanel';
@@ -9,6 +10,7 @@ import { MapEditorPanel } from './MapEditorPanel';
 interface HudOverlayProps {
   onResetCamera: () => void;
   onGenerateMap: (override?: { preset?: MapPresetId; seed?: string }) => void;
+  onLaunchGalleryPreset: (preset: ShowcaseGalleryPreset) => void;
   onSeaLevelCommit: (seaLevel: number) => void;
   onImportHeightmap: (file: File) => void;
   onExportHeightmap: () => void;
@@ -33,6 +35,7 @@ function formatClock(hours: number): string {
 export function HudOverlay({
   onResetCamera,
   onGenerateMap,
+  onLaunchGalleryPreset,
   onSeaLevelCommit,
   onImportHeightmap,
   onExportHeightmap,
@@ -58,6 +61,7 @@ export function HudOverlay({
   const showTrees = useAppStore((s) => s.showTrees);
   const showTraffic = useAppStore((s) => s.showTraffic);
   const bloomEnabled = useAppStore((s) => s.bloomEnabled);
+  const audioEnabled = useAppStore((s) => s.audioEnabled);
   const simSpeed = useAppStore((s) => s.simSpeed);
   const isFollowingVehicle = useAppStore((s) => s.isFollowingVehicle);
   const citySimMetrics = useAppStore((s) => s.citySimMetrics);
@@ -76,6 +80,7 @@ export function HudOverlay({
   const toggleTrees = useAppStore((s) => s.toggleTrees);
   const toggleTraffic = useAppStore((s) => s.toggleTraffic);
   const toggleBloom = useAppStore((s) => s.toggleBloom);
+  const toggleAudio = useAppStore((s) => s.toggleAudio);
   const setSimSpeed = useAppStore((s) => s.setSimSpeed);
   const toggleHudHidden = useAppStore((s) => s.toggleHudHidden);
 
@@ -105,7 +110,7 @@ export function HudOverlay({
           <div className="glass-panel brand-card">
             <div className="brand-title-row">
               <span className="brand-title">CITY PLANNER</span>
-              <span className="phase-pill">PHASE 5 · LIVE TRAFFIC &amp; SIM</span>
+              <span className="phase-pill">TERRAIN · SKYLINE · LIVE SIM</span>
             </div>
             <div className="brand-meta">
               <span>
@@ -135,6 +140,7 @@ export function HudOverlay({
 
           <MapEditorPanel
             onGenerateMap={onGenerateMap}
+            onLaunchGalleryPreset={onLaunchGalleryPreset}
             onSeaLevelCommit={onSeaLevelCommit}
             onImportHeightmap={onImportHeightmap}
             onExportHeightmap={onExportHeightmap}
@@ -325,6 +331,14 @@ export function HudOverlay({
               >
                 Bloom
               </button>
+              <button
+                type="button"
+                className={`dock-btn ${audioEnabled ? 'active' : ''}`}
+                onClick={toggleAudio}
+                title="Toggle procedural wind, city & water ambient soundscape"
+              >
+                {audioEnabled ? 'Audio ON' : 'Audio'}
+              </button>
               <button type="button" className="dock-btn" onClick={onResetCamera}>
                 Reset <span className="kbd-badge">Home</span>
               </button>
@@ -343,15 +357,15 @@ export function HudOverlay({
         </div>
 
         <div className="controls-hint">
-          <span>1–8: Tools</span>
+          <span>1–9: Tools</span>
+          <span>·</span>
+          <span>R: Rotate Landmark</span>
           <span>·</span>
           <span>Space: Pause Sim</span>
           <span>·</span>
           <span>V: Follow Car</span>
           <span>·</span>
           <span>WASD / MMB: Pan</span>
-          <span>·</span>
-          <span>RMB: Orbit</span>
           <span>·</span>
           <span>⌘Z: Undo</span>
           <span>·</span>

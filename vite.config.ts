@@ -9,11 +9,24 @@ export default defineConfig({
   build: {
     target: 'es2022',
     sourcemap: true,
+    chunkSizeWarningLimit: 600,
     rollupOptions: {
       output: {
-        manualChunks: {
-          three: ['three'],
-          react: ['react', 'react-dom', 'zustand'],
+        manualChunks(id) {
+          if (id.includes('node_modules/three/examples')) return 'three-addons';
+          if (id.includes('node_modules/three')) return 'three-core';
+          if (id.includes('node_modules/react') || id.includes('node_modules/zustand')) {
+            return 'react-vendor';
+          }
+          if (
+            id.includes('/src/sim/') ||
+            id.includes('/src/network/') ||
+            id.includes('/src/zoning/') ||
+            id.includes('/src/map/')
+          ) {
+            return 'world-engine';
+          }
+          return undefined;
         },
       },
     },

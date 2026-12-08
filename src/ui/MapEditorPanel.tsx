@@ -1,10 +1,12 @@
 import { useRef } from 'react';
 import { BIOME_LIST } from '../map/biomes';
+import { SHOWCASE_GALLERY, type ShowcaseGalleryPreset } from '../map/galleryPresets';
 import { MAP_PRESETS, type InfoViewMode, type MapPresetId } from '../map/types';
 import { useAppStore } from '../store/useAppStore';
 
 interface MapEditorPanelProps {
   onGenerateMap: (override?: { preset?: MapPresetId; seed?: string }) => void;
+  onLaunchGalleryPreset: (preset: ShowcaseGalleryPreset) => void;
   onSeaLevelCommit: (seaLevel: number) => void;
   onImportHeightmap: (file: File) => void;
   onExportHeightmap: () => void;
@@ -40,6 +42,7 @@ const RANDOM_SEEDS = [
 
 export function MapEditorPanel({
   onGenerateMap,
+  onLaunchGalleryPreset,
   onSeaLevelCommit,
   onImportHeightmap,
   onExportHeightmap,
@@ -86,9 +89,31 @@ export function MapEditorPanel({
   return (
     <aside className="glass-panel map-panel" aria-label="Map generator and info views">
       <div className="panel-header">
-        <span className="panel-title">MAP EDITOR</span>
+        <span className="panel-title">MAP EDITOR &amp; GALLERY</span>
         <span className="kbd-badge">M</span>
       </div>
+
+      {/* Curated One-Click Showcase Gallery */}
+      <div className="panel-section">
+        <span className="section-label">Showcase Gallery</span>
+        <div className="pill-grid-2">
+          {SHOWCASE_GALLERY.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              disabled={isGenerating}
+              title={item.subtitle}
+              className="gallery-card-btn"
+              onClick={() => onLaunchGalleryPreset(item)}
+            >
+              <strong>{item.name}</strong>
+              <span>{item.subtitle}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="debug-divider" />
 
       {/* Map Archetype Presets */}
       <div className="panel-section">

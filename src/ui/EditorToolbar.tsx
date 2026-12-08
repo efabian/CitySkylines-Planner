@@ -1,4 +1,5 @@
 import type { TreeSpeciesId } from '../buildings/foliageSystem';
+import { PLOPPABLE_LIST, PLOPPABLE_SPECS } from '../buildings/ploppables';
 import { ROAD_TYPE_LIST } from '../network/roadTypes';
 import { useAppStore } from '../store/useAppStore';
 import type {
@@ -22,6 +23,7 @@ const TOOLS: ReadonlyArray<{ id: EditorToolId; label: string; keyHint: string }>
   { id: 'foliage', label: 'Trees', keyHint: '5' },
   { id: 'roads', label: 'Roads', keyHint: '6' },
   { id: 'zone', label: 'Zone', keyHint: '8' },
+  { id: 'plop', label: 'Landmarks', keyHint: '9' },
   { id: 'bulldoze', label: 'Bulldoze', keyHint: '7' },
 ];
 
@@ -78,6 +80,8 @@ export function EditorToolbar({ onUndo, onRedo }: EditorToolbarProps) {
   const toggleRoadSnapping = useAppStore((s) => s.toggleRoadSnapping);
   const setZoneTypeId = useAppStore((s) => s.setZoneTypeId);
   const setZonePaintMode = useAppStore((s) => s.setZonePaintMode);
+  const setPloppableTypeId = useAppStore((s) => s.setPloppableTypeId);
+  const rotatePloppable = useAppStore((s) => s.rotatePloppable);
 
   const tool = settings.activeTool;
 
@@ -424,9 +428,38 @@ export function EditorToolbar({ onUndo, onRedo }: EditorToolbarProps) {
             </div>
           )}
 
+          {tool === 'plop' && (
+            <div className="road-subbar-stack">
+              <div className="subbar-group">
+                {PLOPPABLE_LIST.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    title={p.description}
+                    className={`choice-pill compact ${settings.ploppableTypeId === p.id ? 'active' : ''}`}
+                    onClick={() => setPloppableTypeId(p.id)}
+                  >
+                    {p.shortLabel}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="choice-pill compact"
+                  onClick={rotatePloppable}
+                  title="Rotate landmark 45° (R)"
+                >
+                  Rotate 45° <span className="kbd-badge">R</span>
+                </button>
+              </div>
+              <span className="subbar-hint">
+                {PLOPPABLE_SPECS[settings.ploppableTypeId].description} · Alt+Click to remove
+              </span>
+            </div>
+          )}
+
           {tool === 'bulldoze' && (
             <span className="subbar-hint">
-              Click any highlighted road segment to demolish (⌘Z restores)
+              Click any highlighted road segment or landmark to demolish (⌘Z restores)
             </span>
           )}
         </div>

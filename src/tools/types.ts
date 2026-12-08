@@ -1,4 +1,5 @@
 import type { TreeSpeciesId } from '../buildings/foliageSystem';
+import type { PloppableTypeId } from '../buildings/ploppables';
 import type { RoadElevationMode, RoadTypeId } from '../network/roadTypes';
 import type { SnapKind } from '../network/snapping';
 import type { ZoneTypeId } from '../zoning/zoneTypes';
@@ -11,7 +12,8 @@ export type EditorToolId =
   | 'foliage'
   | 'roads'
   | 'bulldoze'
-  | 'zone';
+  | 'zone'
+  | 'plop';
 
 export type TerraformBrushId = 'raise' | 'lower' | 'level' | 'smooth' | 'slope';
 export type ResourceBrushId = 'fertile' | 'forest' | 'ore' | 'oil';
@@ -35,6 +37,8 @@ export interface ToolSettings {
   roadSnapping: boolean;
   zoneTypeId: ZoneTypeId;
   zonePaintMode: ZonePaintMode;
+  ploppableTypeId: PloppableTypeId;
+  ploppableYawRad: number;
 }
 
 export interface HoverTelemetry {

@@ -7,6 +7,7 @@ import {
 import { decodePngHeightmap, encodeHeightmapTo16BitPng } from './io/heightmapImporter';
 import { deserializeCsMap, serializeCsMap } from './io/mapSerializer';
 import { listMapSlots, loadMapFromSlot, saveMapToSlot } from './io/storage';
+import type { ShowcaseGalleryPreset } from './map/galleryPresets';
 import type { GridRect } from './map/heightfield';
 import type { MapPresetId, WaterSourceSpec } from './map/types';
 import { SceneManager } from './render/sceneManager';
@@ -32,6 +33,7 @@ export function App() {
   const showTrees = useAppStore((s) => s.showTrees);
   const showTraffic = useAppStore((s) => s.showTraffic);
   const bloomEnabled = useAppStore((s) => s.bloomEnabled);
+  const audioEnabled = useAppStore((s) => s.audioEnabled);
   const simSpeed = useAppStore((s) => s.simSpeed);
   const toolSettings = useAppStore((s) => s.toolSettings);
   const contextError = useAppStore((s) => s.contextError);
@@ -62,6 +64,7 @@ export function App() {
   const setActiveTool = useAppStore((s) => s.setActiveTool);
   const setBrushRadius = useAppStore((s) => s.setBrushRadius);
   const stepRoadElevation = useAppStore((s) => s.stepRoadElevation);
+  const rotatePloppable = useAppStore((s) => s.rotatePloppable);
   const toggleDebugPanel = useAppStore((s) => s.toggleDebugPanel);
   const toggleMapPanel = useAppStore((s) => s.toggleMapPanel);
   const toggleHudHidden = useAppStore((s) => s.toggleHudHidden);
@@ -173,6 +176,81 @@ export function App() {
     [setGenerationState, setMapStats, setWaterSourceCount],
   );
 
+  const handleLaunchGalleryPreset = useCallback(
+    async (galleryItem: ShowcaseGalleryPreset) => {
+      const client = workerRef.current;
+      const manager = sceneRef.current;
+      if (!client || !manager) return;
+
+      hydroSurgeTokenRef.current += 1;
+      setWorldSeed(galleryItem.seed);
+      setMapPreset(galleryItem.preset);
+      setBiome(galleryItem.biome);
+      setSeaLevel(galleryItem.seaLevel);
+      setErosionStrength(galleryItem.erosionStrength);
+      setTimeOfDayHours(galleryItem.timeOfDayHours);
+
+      setGenerationState(
+        true,
+        { stage: 'terrain', label: `Building ${galleryItem.name}...`, percent: 15 },
+        null,
+      );
+
+      try {
+        const mapData = await client.generateMap(
+          {
+            seed: galleryItem.seed,
+            preset: galleryItem.preset,
+            biome: galleryItem.biome,
+            seaLevel: galleryItem.seaLevel,
+            erosionStrength: galleryItem.erosionStrength,
+          },
+          (progress) => setGenerationState(true, progress),
+        );
+
+        manager.applyGeneratedMap(mapData, {
+          preset: galleryItem.preset,
+          biome: galleryItem.biome,
+          seed: galleryItem.seed,
+          generateHighwayConnections: true,
+        });
+        manager.setBiome(galleryItem.biome);
+        manager.setTimeOfDay(galleryItem.timeOfDayHours);
+
+        setWaterSourceCount(mapData.waterSources.length);
+        setMapStats(mapData.stats);
+
+        if (galleryItem.growCity) {
+          const built = manager.growShowcaseCity(galleryItem.signatureLandmarks);
+          setGenerationState(
+            false,
+            null,
+            `${galleryItem.name}: ${built.buildingCount} bldgs & ${galleryItem.signatureLandmarks.length} landmarks`,
+          );
+        } else {
+          setGenerationState(false, null, `Loaded ${galleryItem.name}`);
+        }
+      } catch (err) {
+        setGenerationState(
+          false,
+          null,
+          err instanceof Error ? err.message : `Failed to build ${galleryItem.name}`,
+        );
+      }
+    },
+    [
+      setBiome,
+      setErosionStrength,
+      setGenerationState,
+      setMapPreset,
+      setMapStats,
+      setSeaLevel,
+      setTimeOfDayHours,
+      setWaterSourceCount,
+      setWorldSeed,
+    ],
+  );
+
   const handleSeaLevelCommit = useCallback(
     async (nextSeaLevel: number) => {
       const client = workerRef.current;
@@ -196,6 +274,7 @@ export function App() {
           seed: state.worldSeed,
           preserveTrees: true,
           preserveRoads: true,
+          preservePloppables: true,
         });
         setMapStats(mapData.stats);
         setGenerationState(false, null, null);
@@ -315,6 +394,7 @@ export function App() {
           packedTrees: decoded.packedTrees,
           roadGraphSnapshot: decoded.roadGraph,
           restoredZones: decoded.zones,
+          restoredPloppables: decoded.ploppables,
         });
         manager.setBiome(m.biome);
 
@@ -620,6 +700,10 @@ export function App() {
   }, [bloomEnabled]);
 
   useEffect(() => {
+    sceneRef.current?.setAudioEnabled(audioEnabled);
+  }, [audioEnabled]);
+
+  useEffect(() => {
     sceneRef.current?.setToolSettings(toolSettings);
   }, [toolSettings]);
 
@@ -679,6 +763,11 @@ export function App() {
         setActiveTool('bulldoze');
       } else if (event.code === 'Digit8') {
         setActiveTool('zone');
+      } else if (event.code === 'Digit9') {
+        setActiveTool('plop');
+      } else if (event.code === 'KeyR' && useAppStore.getState().toolSettings.activeTool === 'plop') {
+        event.preventDefault();
+        rotatePloppable();
       } else if (event.code === 'PageUp') {
         event.preventDefault();
         stepRoadElevation(3);
@@ -695,6 +784,7 @@ export function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    rotatePloppable,
     setActiveTool,
     setBrushRadius,
     setSimSpeed,
@@ -748,6 +838,7 @@ export function App() {
         <HudOverlay
           onResetCamera={handleResetCamera}
           onGenerateMap={runMapGeneration}
+          onLaunchGalleryPreset={handleLaunchGalleryPreset}
           onSeaLevelCommit={handleSeaLevelCommit}
           onImportHeightmap={handleImportHeightmap}
           onExportHeightmap={handleExportHeightmap}

@@ -75,6 +75,10 @@ export function DebugPanel() {
           </span>
         </div>
         <div className="debug-row">
+          <span className="debug-label">Landmarks</span>
+          <span className="debug-value">{cityMetrics.ploppableCount}</span>
+        </div>
+        <div className="debug-row">
           <span className="debug-label">Land Value</span>
           <span className="debug-value">${citySimMetrics.averageLandValue}/m²</span>
         </div>

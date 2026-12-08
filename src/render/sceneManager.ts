@@ -1,8 +1,12 @@
 import * as THREE from 'three';
+import { AmbientAudioEngine } from '../audio/ambientAudio';
 import { FoliageSystem, type TreeRecord } from '../buildings/foliageSystem';
+import type { PloppableInstance, PloppableTypeId } from '../buildings/ploppables';
 import { CommandStack, type CommandStackSnapshot } from '../core/commandStack';
 import {
   CAMERA_CONFIG,
+  MAP_HALF_SIZE_METERS,
+  MAP_SIZE_METERS,
   MAX_ELEVATION_METERS,
   MIN_ELEVATION_METERS,
 } from '../core/constants';
@@ -21,6 +25,7 @@ import { RoadGraph, type SerializedRoadGraph } from '../network/roadGraph';
 import { ROAD_TYPES } from '../network/roadTypes';
 import { clearTreesAlongRoad } from '../network/terrainGrading';
 import { EditorController } from '../tools/editorController';
+import { PlopToolController } from '../tools/plopToolController';
 import { RoadToolController } from '../tools/roadToolController';
 import type { HoverTelemetry, RoadDraftTelemetry, ToolSettings } from '../tools/types';
 import { ZoneToolController } from '../tools/zoneToolController';
@@ -34,6 +39,7 @@ import { Atmosphere } from './atmosphere';
 import { CameraRig } from './cameraRig';
 import { CityRenderer } from './cityRenderer';
 import { CSMController } from './csmController';
+import { PloppableRenderer } from './ploppableRenderer';
 import { PostProcessingPipeline } from './postProcessing';
 import { RoadRenderer } from './roadRenderer';
 import { TerrainRenderer } from './terrainRenderer';
@@ -45,6 +51,7 @@ export interface CityMetrics {
   estimatedPopulation: number;
   zonedCells: number;
   totalZoneCells: number;
+  ploppableCount: number;
 }
 
 export interface SceneManagerCallbacks {
@@ -95,11 +102,14 @@ export class SceneManager {
   public readonly laneGraph: LaneGraph;
   public readonly trafficSim: TrafficSim;
   public readonly trafficRenderer: TrafficRenderer;
+  public readonly ploppableRenderer: PloppableRenderer;
+  public readonly ambientAudio: AmbientAudioEngine;
   public readonly postProcessing: PostProcessingPipeline;
   public readonly commandStack: CommandStack;
   public readonly editor: EditorController;
   public readonly roadTool: RoadToolController;
   public readonly zoneTool: ZoneToolController;
+  public readonly plopTool: PlopToolController;
 
   private readonly container: HTMLElement;
   private readonly callbacks: SceneManagerCallbacks;
@@ -194,6 +204,8 @@ export class SceneManager {
     this.laneGraph = new LaneGraph();
     this.trafficSim = new TrafficSim();
     this.trafficRenderer = new TrafficRenderer(this.scene, this.csm);
+    this.ploppableRenderer = new PloppableRenderer(this.scene, this.csm);
+    this.ambientAudio = new AmbientAudioEngine();
     this.postProcessing = new PostProcessingPipeline(
       this.renderer,
       this.scene,
@@ -229,6 +241,10 @@ export class SceneManager {
             this.terrain.getHeightfield(),
             this.currentSeaLevel,
           );
+          this.ploppableRenderer.rebuildAll(
+            this.plopTool.getInstances(),
+            this.terrain.getHeightfield(),
+          );
           this.rebuildZonesAndCity(false, false);
           callbacks.onTerrainStrokeCommitted?.(rect, patch);
         },
@@ -250,6 +266,7 @@ export class SceneManager {
       {
         onRoadDraftChange: callbacks.onRoadDraftChange,
         onRoadGraphChanged: (nodes, segs) => {
+          this.ambientAudio.playPlacementChime(1.08);
           this.rebuildZonesAndCity(false, false);
           callbacks.onRoadGraphChanged?.(nodes, segs);
         },
@@ -274,6 +291,24 @@ export class SceneManager {
     );
     this.zoneTool.attach(this.renderer.domElement);
 
+    this.plopTool = new PlopToolController(
+      this.camera,
+      this.terrain,
+      this.foliage,
+      this.ploppableRenderer,
+      this.commandStack,
+      initialTools,
+      {
+        onPloppablesChanged: () => {
+          this.rebuildTrafficAndSimFields();
+          this.emitCityMetrics();
+        },
+        onTreeCountChanged: callbacks.onTreeCountChanged,
+        onPlacedSound: () => this.ambientAudio.playPlacementChime(0.88),
+      },
+    );
+    this.plopTool.attach(this.renderer.domElement);
+
     this.syncAtmosphere(this.timeOfDayHours);
 
     this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost);
@@ -297,6 +332,8 @@ export class SceneManager {
       preserveRoads?: boolean;
       generateHighwayConnections?: boolean;
       restoredZones?: SerializedZoneAssignments | null;
+      restoredPloppables?: PloppableInstance[];
+      preservePloppables?: boolean;
     },
   ): void {
     this.currentSeaLevel = data.seaLevel;
@@ -308,6 +345,7 @@ export class SceneManager {
     this.roadTool.setSeaLevel(data.seaLevel);
     this.roadTool.cancelDraft();
     this.zoneTool.setSeaLevel(data.seaLevel);
+    this.plopTool.setSeaLevel(data.seaLevel);
 
     const hf = this.terrain.getHeightfield();
     this.cameraRig.setHeightSampler((x, z) => Math.max(hf.sampleHeight(x, z), data.seaLevel));
@@ -355,6 +393,14 @@ export class SceneManager {
       this.zoneGrid.clear();
     }
 
+    if (options.restoredPloppables) {
+      this.plopTool.setInstances(options.restoredPloppables);
+    } else if (!options.preservePloppables) {
+      this.plopTool.setInstances([]);
+    } else {
+      this.ploppableRenderer.rebuildAll(this.plopTool.getInstances(), hf);
+    }
+
     this.roadRenderer.rebuildFromGraph(this.roadGraph, hf, data.seaLevel);
     this.rebuildZonesAndCity(false, false, options.restoredZones ?? null);
     this.trafficSim.reset(options.seed);
@@ -372,13 +418,16 @@ export class SceneManager {
    * Lays out a scenic waterfront/valley road grid, projects zoning districts, clears overlapping
    * trees, raises a varied procedural skyline, and glides the camera to frame the downtown view!
    */
-  public growShowcaseCity(): { buildingCount: number; estimatedPopulation: number } {
+  public growShowcaseCity(
+    signatureLandmarks: readonly PloppableTypeId[] = [],
+  ): { buildingCount: number; estimatedPopulation: number } {
     this.roadTool.cancelDraft();
     const hf = this.terrain.getHeightfield();
     const water = this.terrain.getWaterData();
 
     const beforeRoads = this.roadGraph.serialize();
     const beforeZones = this.zoneGrid.serializeAssignments();
+    const beforePlops = this.plopTool.getInstances();
 
     const result = generateShowcaseCity(
       this.roadGraph,
@@ -389,8 +438,13 @@ export class SceneManager {
       this.currentSeaLevel,
     );
 
+    if (signatureLandmarks.length > 0) {
+      this.scatterSignatureLandmarks(result.centerX, result.centerZ, signatureLandmarks);
+    }
+
     const afterRoads = this.roadGraph.serialize();
     const afterZones = this.zoneGrid.serializeAssignments();
+    const afterPlops = this.plopTool.getInstances();
 
     // Clear trees under newly built roads & buildings
     const clearedTrees: TreeRecord[] = [];
@@ -417,6 +471,7 @@ export class SceneManager {
     }
 
     this.roadRenderer.rebuildFromGraph(this.roadGraph, hf, this.currentSeaLevel);
+    this.ploppableRenderer.rebuildAll(this.plopTool.getInstances(), hf);
     const built = this.cityRenderer.rebuildCity(lots, this.currentSeed, true);
     this.cityRenderer.rebuildZoneOverlay(
       this.zoneGrid,
@@ -425,6 +480,7 @@ export class SceneManager {
       this.shouldShowZoneOverlay(),
     );
     this.rebuildTrafficAndSimFields();
+    this.ambientAudio.playPlacementChime(1.22);
 
     this.callbacks.onTreeCountChanged?.(this.foliage.getTreeCount());
     this.callbacks.onRoadGraphChanged?.(
@@ -440,6 +496,7 @@ export class SceneManager {
     const applyCitySnap = (
       roadsSnap: SerializedRoadGraph,
       zonesSnap: SerializedZoneAssignments,
+      plopsSnap: PloppableInstance[],
       restoreTrees: boolean,
       animate: boolean,
     ) => {
@@ -451,6 +508,7 @@ export class SceneManager {
         this.callbacks.onTreeCountChanged?.(this.foliage.getTreeCount());
       }
       this.roadGraph.deserialize(roadsSnap);
+      this.plopTool.setInstances(plopsSnap);
       this.roadRenderer.rebuildFromGraph(this.roadGraph, curHf, this.currentSeaLevel);
       this.zoneGrid.rebuildFromRoadGraph(
         this.roadGraph,
@@ -469,11 +527,55 @@ export class SceneManager {
 
     this.commandStack.record({
       label: `Grow Showcase City (${built.buildingCount} bldgs)`,
-      execute: () => applyCitySnap(afterRoads, afterZones, false, true),
-      undo: () => applyCitySnap(beforeRoads, beforeZones, true, false),
+      execute: () => applyCitySnap(afterRoads, afterZones, afterPlops, false, true),
+      undo: () => applyCitySnap(beforeRoads, beforeZones, beforePlops, true, false),
     });
 
     return built;
+  }
+
+  private scatterSignatureLandmarks(
+    centerX: number,
+    centerZ: number,
+    types: readonly PloppableTypeId[],
+  ): void {
+    // Try curated radial offsets around the downtown fringe (wind turbines prefer higher ridges)
+    const ringOffsets: Array<[number, number]> = [
+      [340, -180],
+      [-340, 140],
+      [260, 290],
+      [-280, -240],
+      [420, 60],
+      [-410, -80],
+      [180, -390],
+      [-180, 380],
+      [490, -280],
+      [-480, 280],
+    ];
+    let offsetIdx = 0;
+
+    for (const typeId of types) {
+      let placed = false;
+      for (let attempt = 0; attempt < ringOffsets.length; attempt++) {
+        const [ox, oz] = ringOffsets[(offsetIdx + attempt) % ringOffsets.length]!;
+        const scale = typeId === 'wind-turbine' ? 1.45 : 1.0;
+        if (this.plopTool.addLandmarkDirect(typeId, centerX + ox * scale, centerZ + oz * scale, attempt * 0.7)) {
+          offsetIdx = (offsetIdx + attempt + 1) % ringOffsets.length;
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
+        // Broader fallback ring
+        for (let a = 0; a < 12; a++) {
+          const ang = (a / 12) * Math.PI * 2;
+          const dist = typeId === 'wind-turbine' ? 680 : 460;
+          if (this.plopTool.addLandmarkDirect(typeId, centerX + Math.cos(ang) * dist, centerZ + Math.sin(ang) * dist, ang)) {
+            break;
+          }
+        }
+      }
+    }
   }
 
   public clearZonesAndBuildings(): void {
@@ -509,6 +611,7 @@ export class SceneManager {
     this.editor.setSeaLevel(seaLevel);
     this.roadTool.setSeaLevel(seaLevel);
     this.zoneTool.setSeaLevel(seaLevel);
+    this.plopTool.setSeaLevel(seaLevel);
   }
 
   public getHeightfieldSnapshot(): { heights: Float32Array; resolution: number } {
@@ -530,7 +633,7 @@ export class SceneManager {
 
     return {
       manifest: {
-        version: 3,
+        version: 4,
         name: meta.name,
         seed: meta.seed,
         preset: meta.preset,
@@ -551,6 +654,7 @@ export class SceneManager {
       packedTrees,
       roadGraph: this.roadGraph.serialize(),
       zones: this.zoneGrid.serializeAssignments(),
+      ploppables: this.plopTool.getInstances(),
     };
   }
 
@@ -559,7 +663,12 @@ export class SceneManager {
     this.editor.setSettings(settings);
     this.roadTool.setSettings(settings);
     this.zoneTool.setSettings(settings);
+    this.plopTool.setSettings(settings);
     this.cityRenderer.setZoneOverlayVisible(this.shouldShowZoneOverlay());
+  }
+
+  public setAudioEnabled(enabled: boolean): void {
+    this.ambientAudio.setEnabled(enabled);
   }
 
   public setBloomEnabled(enabled: boolean): void {
@@ -628,6 +737,7 @@ export class SceneManager {
     this.terrain.setInfoView(mode);
     this.water.setInfoView(mode);
     this.cityRenderer.setInfoView(mode);
+    this.ploppableRenderer.setInfoView(mode);
     this.cityRenderer.setZoneOverlayVisible(this.shouldShowZoneOverlay());
     this.trafficRenderer.setTrafficInfoView(
       mode === 'traffic',
@@ -737,6 +847,7 @@ export class SceneManager {
       this.currentSeaLevel,
       this.roadGraph,
       this.zoneGrid,
+      this.plopTool.getInstances(),
     );
     this.terrain.applySimFieldData(simResult.fieldBuffer, simResult.resolution);
     this.callbacks.onCitySimChanged?.(simResult.metrics);
@@ -748,6 +859,7 @@ export class SceneManager {
       estimatedPopulation: this.cityRenderer.getEstimatedPopulation(),
       zonedCells: this.zoneGrid.getZonedCellCount(),
       totalZoneCells: this.zoneGrid.getCellCount(),
+      ploppableCount: this.plopTool.getInstances().length,
     };
   }
 
@@ -763,6 +875,7 @@ export class SceneManager {
     this.roadRenderer.setNightFactor(state.nightFactor);
     this.cityRenderer.setNightFactor(state.nightFactor);
     this.trafficRenderer.setNightFactor(state.nightFactor);
+    this.ploppableRenderer.setNightFactor(state.nightFactor);
     this.postProcessing.setNightFactor(state.nightFactor);
   }
 
@@ -821,6 +934,7 @@ export class SceneManager {
       this.terrain.update(this.camera);
       this.foliage.update(this.camera, this.elapsedSec);
       this.cityRenderer.update(deltaSec);
+      this.ploppableRenderer.update(deltaSec, this.simSpeed);
       this.trafficRenderer.syncFromSim(
         this.trafficSim,
         this.laneGraph,
@@ -830,6 +944,26 @@ export class SceneManager {
         deltaSec,
       );
       this.water.update(this.elapsedSec);
+
+      // Modulate procedural ambient soundscape dynamically with camera altitude, water, and traffic
+      if (this.ambientAudio.isEnabled()) {
+        const camTel = this.cameraRig.getTelemetry();
+        const water = this.terrain.getWaterData();
+        const u = (camTel.targetX + MAP_HALF_SIZE_METERS) / MAP_SIZE_METERS;
+        const v = (camTel.targetZ + MAP_HALF_SIZE_METERS) / MAP_SIZE_METERS;
+        let wDepth = 0;
+        if (u >= 0 && u <= 1 && v >= 0 && v <= 1) {
+          const gx = Math.min(water.resolution - 1, Math.max(0, Math.round(u * (water.resolution - 1))));
+          const gz = Math.min(water.resolution - 1, Math.max(0, Math.round(v * (water.resolution - 1))));
+          wDepth = water.data[(gz * water.resolution + gx) * 4 + 1] ?? 0;
+        }
+        this.ambientAudio.update({
+          altitudeMeters: camTel.altitude,
+          waterDepthUnderTarget: wDepth,
+          activeVehicles: this.trafficSim.vehicles.length,
+          nightFactor: this.atmosphere.getState().nightFactor,
+        });
+      }
 
       this.postProcessing.render(this.renderer, this.scene, this.camera);
 
@@ -893,11 +1027,14 @@ export class SceneManager {
 
     this.unsubHistory();
     this.resizeObserver.disconnect();
+    this.plopTool.dispose();
     this.zoneTool.dispose(this.scene);
     this.roadTool.dispose();
     this.editor.dispose(this.scene);
     this.cameraRig.detach();
+    this.ambientAudio.dispose();
     this.postProcessing.dispose();
+    this.ploppableRenderer.dispose(this.scene);
     this.trafficRenderer.dispose(this.scene);
     this.cityRenderer.dispose(this.scene);
     this.roadRenderer.dispose(this.scene);

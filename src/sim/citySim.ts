@@ -1,3 +1,4 @@
+import { PLOPPABLE_SPECS, type PloppableInstance } from '../buildings/ploppables';
 import { MAP_HALF_SIZE_METERS, MAP_SIZE_METERS } from '../core/constants';
 import type { Heightfield } from '../map/heightfield';
 import { sampleBezierUniform } from '../network/bezier';
@@ -74,6 +75,7 @@ export function computeCitySimFields(
   seaLevel: number,
   roadGraph: RoadGraph,
   zoneGrid: ZoneGrid,
+  ploppables: readonly PloppableInstance[] = [],
 ): CitySimFieldResult {
   const res = SIM_FIELD_RESOLUTION;
   const count = res * res;
@@ -189,6 +191,18 @@ export function computeCitySimFields(
     } else if (cell.zoneType === 'industrial') {
       addRadialSplat(noise, res, cell.x, cell.z, 230, 0.12);
       addRadialSplat(pollution, res, cell.x, cell.z, 240, 0.16);
+    }
+  }
+
+  // 3b. Ploppable landmarks, parks & utilities boost Land Value (and emit realistic localized noise)
+  for (let i = 0; i < ploppables.length; i++) {
+    const p = ploppables[i]!;
+    const spec = PLOPPABLE_SPECS[p.typeId];
+    if (spec.landValueRadius > 0 && spec.landValueBoost > 0) {
+      addRadialSplat(landValue, res, p.x, p.z, spec.landValueRadius, spec.landValueBoost);
+    }
+    if (spec.noiseRadius > 0 && spec.noiseIntensity > 0) {
+      addRadialSplat(noise, res, p.x, p.z, spec.noiseRadius, spec.noiseIntensity);
     }
   }
 

@@ -244,7 +244,8 @@ export class EditorController {
       tool === 'inspect' ||
       tool === 'roads' ||
       tool === 'bulldoze' ||
-      tool === 'zone'
+      tool === 'zone' ||
+      tool === 'plop'
     ) {
       this.reticleRing.visible = false;
       this.slopeLine.visible = false;
@@ -591,7 +592,15 @@ export class EditorController {
     // Only intercept primary left click without Shift (Shift+Left pans CameraRig)
     if (event.button !== 0 || event.shiftKey) return;
     const tool = this.settings.activeTool;
-    if (tool === 'inspect' || tool === 'roads' || tool === 'bulldoze' || tool === 'zone') return;
+    if (
+      tool === 'inspect' ||
+      tool === 'roads' ||
+      tool === 'bulldoze' ||
+      tool === 'zone' ||
+      tool === 'plop'
+    ) {
+      return;
+    }
 
     this.altHeld = event.altKey;
     const hit = this.updateRayHit(event.clientX, event.clientY);

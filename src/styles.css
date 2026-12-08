@@ -482,6 +482,43 @@ body,
   gap: 4px;
 }
 
+/* Phase 6 Showcase Gallery Cards */
+.gallery-card-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 184, 218, 0.24);
+  background: linear-gradient(145deg, rgba(30, 44, 64, 0.72), rgba(15, 23, 36, 0.8));
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.gallery-card-btn strong {
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.gallery-card-btn span {
+  font-size: 9.5px;
+  color: var(--text-secondary);
+  line-height: 1.25;
+}
+
+.gallery-card-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: linear-gradient(145deg, rgba(14, 165, 233, 0.24), rgba(16, 185, 129, 0.2));
+}
+
+.gallery-card-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .legend-row {
   display: flex;
   flex-wrap: wrap;

@@ -8,11 +8,12 @@ import type {
   WaterSourceSpec,
 } from '../map/types';
 
+import type { PloppableInstance } from '../buildings/ploppables';
 import type { SerializedRoadGraph } from '../network/roadGraph';
 import type { SerializedZoneAssignments } from '../zoning/zoneGrid';
 
 const MAGIC = 0x504d5343; // 'CSMP' in little-endian
-const FORMAT_VERSION = 3;
+const FORMAT_VERSION = 4;
 
 export interface CsMapManifest {
   version: number;
@@ -39,6 +40,7 @@ export interface CsMapPayload {
   packedTrees: Float32Array;
   roadGraph?: SerializedRoadGraph;
   zones?: SerializedZoneAssignments;
+  ploppables?: PloppableInstance[];
 }
 
 export interface DecodedCsMap {
@@ -47,6 +49,7 @@ export interface DecodedCsMap {
   packedTrees: Float32Array;
   roadGraph: SerializedRoadGraph | null;
   zones: SerializedZoneAssignments | null;
+  ploppables: PloppableInstance[];
 }
 
 async function gzipCompress(raw: Uint8Array): Promise<Uint8Array> {
@@ -76,7 +79,7 @@ async function gzipDecompress(compressed: Uint8Array): Promise<Uint8Array> {
  * natural resources, dynamic hydrology snapshot, and tree instances) into a gzipped .csmap bundle.
  */
 export async function serializeCsMap(payload: CsMapPayload): Promise<Uint8Array> {
-  const { manifest, heights, resources, waterData, packedTrees, roadGraph, zones } = payload;
+  const { manifest, heights, resources, waterData, packedTrees, roadGraph, zones, ploppables } = payload;
   const minElev = manifest.minElevation ?? MIN_ELEVATION_METERS;
   const maxElev = manifest.maxElevation ?? MAX_ELEVATION_METERS;
   const invSpan = 1 / Math.max(1e-5, maxElev - minElev);
@@ -108,18 +111,20 @@ export async function serializeCsMap(payload: CsMapPayload): Promise<Uint8Array>
     JSON.stringify(roadGraph ?? { nextNodeId: 1, nextSegmentId: 1, nodes: [], segments: [] }),
   );
   const zoneBytes = new TextEncoder().encode(JSON.stringify(zones ?? { entries: [] }));
+  const plopBytes = new TextEncoder().encode(JSON.stringify(ploppables ?? []));
 
-  // Header (8B) + 7 length-prefixed sections (7 * 4B) + section payloads
+  // Header (8B) + 8 length-prefixed sections (8 * 4B) + section payloads
   const totalBytes =
     8 +
-    28 +
+    32 +
     manifestBytes.byteLength +
     heightsBytes.byteLength +
     resources.byteLength +
     waterBytes.byteLength +
     treeBytes.byteLength +
     roadBytes.byteLength +
-    zoneBytes.byteLength;
+    zoneBytes.byteLength +
+    plopBytes.byteLength;
 
   const out = new Uint8Array(totalBytes);
   const view = new DataView(out.buffer);
@@ -144,6 +149,7 @@ export async function serializeCsMap(payload: CsMapPayload): Promise<Uint8Array>
   writeSection(treeBytes);
   writeSection(roadBytes);
   writeSection(zoneBytes);
+  writeSection(plopBytes);
 
   return gzipCompress(out);
 }
@@ -194,6 +200,7 @@ export async function deserializeCsMap(compressedBytes: Uint8Array): Promise<Dec
   const treeBytes = readSection();
   const roadBytes = version >= 2 && off < raw.byteLength ? readSection() : null;
   const zoneBytes = version >= 3 && off < raw.byteLength ? readSection() : null;
+  const plopBytes = version >= 4 && off < raw.byteLength ? readSection() : null;
 
   const manifest = JSON.parse(new TextDecoder().decode(manifestBytes)) as CsMapManifest;
   const roadGraph = roadBytes
@@ -202,6 +209,9 @@ export async function deserializeCsMap(compressedBytes: Uint8Array): Promise<Dec
   const zones = zoneBytes
     ? (JSON.parse(new TextDecoder().decode(zoneBytes)) as SerializedZoneAssignments)
     : null;
+  const ploppables = plopBytes
+    ? (JSON.parse(new TextDecoder().decode(plopBytes)) as PloppableInstance[])
+    : [];
 
   const heightsU16 = new Uint16Array(
     heightsBytes.buffer,
@@ -253,5 +263,6 @@ export async function deserializeCsMap(compressedBytes: Uint8Array): Promise<Dec
     packedTrees,
     roadGraph,
     zones,
+    ploppables,
   };
 }
