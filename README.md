@@ -31,7 +31,7 @@ A 100% procedural, browser-based **Cities: Skylines-inspired 3D map editor, road
 
 ### Live Traffic, Simulation & Info Views
 - **Agents & Signals**: Directed right-hand lane & rail graph, A* routing, IDM-lite car-following with braking lights, 2-phase intersection traffic signals, instanced sedans/vans/trucks/commuter trains, and a **Follow Vehicle** camera mode.
-- **City Simulation & 10 Info Views**: `128×128` Land Value, Noise, and Ground Pollution fields, live RCI Demand meters, Traffic Flow %, and Cities: Skylines-style Info Views (Normal, Elevation, Slope, Resources, Water Flow, Zoning, Traffic, Land Value, Noise, Pollution).
+- **City Simulation & 10 Info Views**: `128×128` Land Value, Noise, and Ground Pollution fields, live RCI Demand meters, Traffic Flow %, and Cities: Skylines-style Info Views (Natural, Contours, Elevation, Resources, Water Flow, Buildable, Zoning, Traffic, Land Value, Noise). Ground Pollution is simulated but not yet visualized as its own view.
 
 ### Landmarks, Procedural Audio & Showcase Gallery
 - **6 Ploppable Landmarks**: Central Park, Sky Needle (295 m Observation Tower), Stadium, Wind Turbine (elevation-boosted spinning rotor), Solar Farm, and Water Tower—all feeding into Land Value and Noise fields.
